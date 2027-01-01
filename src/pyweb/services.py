@@ -1807,6 +1807,25 @@ class Scheduler:
         self.jobs[:]=[job for job in self.jobs if job[1] is not callback]
         return before-len(self.jobs)
 
+    def forget_many(self, callbacks):
+        """Remove all jobs for selected callback identities and return counts."""
+        if not isinstance(callbacks, (list, tuple)) or len(callbacks) > 100:
+            raise ValueError("Invalid callback selection")
+        callbacks = tuple(callbacks)
+        identities = tuple(map(id, callbacks))
+        if any(not callable(fn) for fn in callbacks) or len(set(identities)) != len(identities):
+            raise ValueError("Invalid callback selection")
+        counts = dict.fromkeys(identities, 0)
+        retained = []
+        for job in self.jobs:
+            identity = id(job[1])
+            if identity in counts:
+                counts[identity] += 1
+            else:
+                retained.append(job)
+        self.jobs[:] = retained
+        return tuple(counts.values())
+
     def clear(self):
         count=len(self.jobs)
         self.jobs.clear()
