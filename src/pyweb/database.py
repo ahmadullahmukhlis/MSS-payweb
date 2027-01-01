@@ -803,12 +803,12 @@ class Query:
     def scope(self,name,*args,**kwargs):
         from .orm_tools import local_scope
         return local_scope(self,name,*args,**kwargs)
-    def chunks(self,size=100):
+    def chunks(self,size=100,*,maximum=None):
         from .orm_tools import chunks
-        return chunks(self,size)
-    def lazy(self,size=100):
+        return chunks(self,size,maximum=maximum)
+    def lazy(self,size=100,*,maximum=None):
         from .orm_tools import lazy_rows
-        return lazy_rows(self,size)
+        return lazy_rows(self,size,maximum=maximum)
     def where_any(self,*expressions):
         from sqlalchemy import or_
         from .orm_tools import predicate
