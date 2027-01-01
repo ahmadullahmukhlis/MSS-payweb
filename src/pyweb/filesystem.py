@@ -386,13 +386,19 @@ class Storage:
             lines.pop()
         return [line.removesuffix("\r") for line in lines]
 
-    def iter_lines(self,name,*,max_line_bytes=65536):
+    def iter_lines(self,name,*,max_line_bytes=65536,max_file_bytes=None):
         if type(max_line_bytes) is not int or not 1<=max_line_bytes<=16*1048576: raise ValueError('Invalid line budget')
+        if max_file_bytes is not None and (type(max_file_bytes) is not int or max_file_bytes<0):
+            raise ValueError("Invalid file byte budget")
+        total=0
         with self.open_read(name) as stream:
             while True:
                 line=stream.readline(max_line_bytes+1)
                 if not line: return
                 if len(line)>max_line_bytes: raise ValueError('Storage line exceeds budget')
+                total+=len(line)
+                if max_file_bytes is not None and total>max_file_bytes:
+                    raise ValueError("Storage file byte budget exceeded")
                 yield line.decode('utf-8').removesuffix('\n').removesuffix('\r')
 
     def put_json_lines(self,name,records,*,max_bytes=1048576,overwrite=True,max_records=100000,max_line_bytes=16*1048576,max_depth=64):
@@ -418,7 +424,7 @@ class Storage:
         from .json_serialization import strict_lines
         return strict_lines(self.get_text(name,max_bytes=max_bytes),max_records=max_records,max_bytes=max_bytes)
 
-    def iter_json_lines(self,name,*,max_line_bytes=65536,max_records=1000,max_bytes=None,max_depth=64):
+    def iter_json_lines(self,name,*,max_line_bytes=65536,max_records=1000,max_bytes=None,max_depth=64,max_file_bytes=None):
         """Stream JSON records under per-line, optional total-content and depth budgets."""
         from .json_serialization import strict_loads
         if type(max_records) is not int or not 1<=max_records<=100000: raise ValueError('Invalid record budget')
@@ -426,7 +432,7 @@ class Storage:
         if type(max_depth) is not int or not 1<=max_depth<=128:raise ValueError("Invalid JSON budget")
         count=0
         total=0
-        lines=self.iter_lines(name,max_line_bytes=max_line_bytes)
+        lines=self.iter_lines(name,max_line_bytes=max_line_bytes,max_file_bytes=max_file_bytes)
         try:
             for line in lines:
                 total+=len(line.encode("utf-8"))
