@@ -1399,6 +1399,16 @@ class Gate:
         self._rules.update(rules)
         return self
 
+    def define_new_many(self, rules):
+        """Reject existing abilities before registering a batch of new rules."""
+        from collections.abc import Mapping
+        if not isinstance(rules, Mapping) or len(rules) > 100:
+            raise ValueError("Invalid gate registration")
+        prepared = dict(rules)
+        if any(name in self._rules for name in prepared):
+            raise ValueError("Ability already defined")
+        return self.define_many(prepared)
+
     def require_defined(self,abilities):
         if not isinstance(abilities,(list,tuple)) or not 1<=len(abilities)<=100 or any(not isinstance(a,str) or not a for a in abilities) or len(set(abilities))!=len(abilities):
             raise ValueError("Invalid ability selection")
