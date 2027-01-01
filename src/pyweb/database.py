@@ -1448,11 +1448,30 @@ class Database:
                 finally:result.close()
             return tuple(counts)
 
+    def run_named_sequence(self,callbacks):
+        """Execute named callbacks in one transaction and return ordered results."""
+        from collections.abc import Mapping
+        if not isinstance(callbacks,Mapping) or not 1<=len(callbacks)<=100:
+            raise ValueError("Invalid named callback selection")
+        entries=tuple(callbacks.items())
+        if any(not isinstance(name,str) or not name.strip() or len(name)>128 or
+               any(ord(ch)<32 or ord(ch)==127 for ch in name) or not callable(callback)
+               for name,callback in entries):
+            raise ValueError("Invalid named callback")
+        names=tuple(name for name,_ in entries)
+        if len(set(names))!=len(names):raise ValueError("Duplicate callback name")
+        return dict(zip(names,self.run_sequence(tuple(callback for _,callback in entries)),strict=True))
+
     def run_sequence(self, callbacks):
         from .orm_tools import sync_call
         if not isinstance(callbacks,(list,tuple)) or not 1<=len(callbacks)<=100 or any(not callable(fn) for fn in callbacks):
             raise ValueError("Invalid transaction callbacks")
         callbacks=tuple(callbacks)
+        from inspect import iscoroutinefunction,isgeneratorfunction,isasyncgenfunction
+        for callback in callbacks:
+            for candidate in (callback,getattr(callback,"__call__",None)):
+                if any(check(candidate) for check in (iscoroutinefunction,isgeneratorfunction,isasyncgenfunction)):
+                    raise TypeError("Expected synchronous completed callback")
         with self.transaction() as session:
             transaction=session.get_transaction()
             def prevent_commit(current_session):
