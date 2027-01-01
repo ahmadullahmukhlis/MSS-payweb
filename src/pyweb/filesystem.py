@@ -590,13 +590,17 @@ class Storage:
     def line_head(self,name,count,*,max_line_bytes=65536):
         return self.line_slice(name,0,count,max_line_bytes=max_line_bytes)
 
-    def line_tail(self,name,count,*,max_line_bytes=65536,max_lines=100000):
+    def line_tail(self,name,count,*,max_line_bytes=65536,max_lines=100000,max_bytes=None):
+        if max_bytes is not None and (type(max_bytes) is not int or max_bytes < 0):
+            raise ValueError("Invalid byte budget")
         from collections import deque
         if type(count) is not int or type(max_lines) is not int or not 0<=count<=10000 or not 1<=max_lines<=100000: raise ValueError('Invalid line budget')
         result=deque(maxlen=count)
         for i,line in enumerate(self.iter_lines(name,max_line_bytes=max_line_bytes),1):
             if i>max_lines: raise ValueError('Line budget exceeded')
             result.append(line)
+        if max_bytes is not None and sum(len(line.encode("utf-8")) for line in result) > max_bytes:
+            raise ValueError("Line tail byte budget exceeded")
         return list(result)
 
     def find_line(self,name,predicate,*,max_line_bytes=65536,max_lines=100000):
