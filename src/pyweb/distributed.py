@@ -539,6 +539,29 @@ class Leases:
         except _LeaseUnavailable:
             return False
 
+    def renew_all_for(self,renewals):
+        """Atomically renew owned leases using independent durations."""
+        if not isinstance(renewals,dict) or not 1<=len(renewals)<=100:
+            raise ValueError("Invalid lease renewal")
+        prepared={}
+        for key,pair in renewals.items():
+            if not isinstance(key,str) or not 1<=len(key)<=255 or not isinstance(pair,(tuple,list)) or len(pair)!=2:
+                raise ValueError("Invalid lease renewal")
+            owner,ttl=pair
+            if not isinstance(owner,str) or not 1<=len(owner)<=64 or type(ttl) is not int or not 1<=ttl<=86400:
+                raise ValueError("Invalid lease renewal")
+            prepared[key]=(owner,ttl)
+        now=int(time.time())
+        try:
+            with self.db.transaction() as session:
+                for key in sorted(prepared):
+                    owner,ttl=prepared[key]
+                    stmt=update(Lease).where(Lease.key==key,Lease.owner==owner,Lease.expires>now).values(expires=now+ttl)
+                    if _lease_mutation_count(session,stmt)!=1:raise _LeaseUnavailable()
+            return True
+        except _LeaseUnavailable:
+            return False
+
     def renew_all(self,owners,ttl):
         if not isinstance(owners,dict) or not 1<=len(owners)<=100 or any(not isinstance(k,str) or not 1<=len(k)<=255 or not isinstance(o,str) or not 1<=len(o)<=64 for k,o in owners.items()) or type(ttl) is not int or not 1<=ttl<=86400:
             raise ValueError("Invalid lease renewal")
