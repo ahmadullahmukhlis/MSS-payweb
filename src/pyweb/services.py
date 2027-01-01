@@ -1813,6 +1813,23 @@ class Scheduler:
         self.every(seconds, callback)
         return True
 
+    def every_many(self, entries):
+        """Register a batch only after every interval and callback is validated."""
+        import math
+        if not isinstance(entries, (tuple, list)) or len(entries) > 100:
+            raise ValueError("Invalid schedule batch")
+        prepared = []
+        for pair in entries:
+            if not isinstance(pair, (tuple, list)) or len(pair) != 2:
+                raise ValueError("Invalid schedule entry")
+            seconds, callback = pair
+            if (type(seconds) not in (int, float) or not 0 < seconds <= 31536000
+                    or not math.isfinite(seconds) or not callable(callback)):
+                raise ValueError("Invalid schedule entry")
+            prepared.append((seconds, callback))
+        self.jobs.extend([seconds, callback, 0] for seconds, callback in prepared)
+        return tuple(callback for _, callback in prepared)
+
     def schedule_after(self, seconds, callback, *, now=None):
         import math
         now = time.monotonic() if now is None else now
