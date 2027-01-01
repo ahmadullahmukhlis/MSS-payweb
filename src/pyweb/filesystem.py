@@ -192,14 +192,20 @@ class Storage:
             stream.seek(max(0,size-length))
             return stream.read(length)
 
-    def iter_chunks(self,name,*,chunk_size=65536):
+    def iter_chunks(self,name,*,chunk_size=65536,max_bytes=None):
         """Yield file bytes in bounded chunks; close the stream on iterator close."""
         if type(chunk_size) is not int or not 1<=chunk_size<=1024*1024:
             raise ValueError("Invalid storage chunk size")
+        if max_bytes is not None and (type(max_bytes) is not int or max_bytes<0):
+            raise ValueError("Invalid byte limit")
+        total=0
         with self.open_read(name) as stream:
             while True:
-                chunk=stream.read(chunk_size)
+                allowance=chunk_size if max_bytes is None else min(chunk_size,max_bytes-total+1)
+                chunk=stream.read(allowance)
                 if not chunk:return
+                total+=len(chunk)
+                if max_bytes is not None and total>max_bytes:raise ValueError("Storage byte limit exceeded")
                 yield chunk
 
     def open_read(self, name):
