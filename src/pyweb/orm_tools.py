@@ -92,9 +92,10 @@ class MorphMap:
         return target if target is not None and sync_call(authorize,source,target) is True else None
 
 
-def chunks(query, size=100):
+def chunks(query, size=100, *, maximum=None):
     """Bounded keyset pages ordered by a single integer PK; no offset or prior limit."""
     if type(size) is not int or not 1<=size<=1000:raise ValueError('Invalid chunk size')
+    if maximum is not None and (type(maximum) is not int or not 1<=maximum<=1000000):raise ValueError('Invalid row budget')
     pk=_integer_pk(query.model)
     stmt=query._select()
     if stmt._limit_clause is not None or stmt._offset_clause is not None or stmt._fetch_clause is not None:raise ValueError('Chunk query must not have limit or offset')
@@ -102,23 +103,29 @@ def chunks(query, size=100):
     high=query.session.scalar(select(func.max(pk)).select_from(query.model).where(pk.in_(stmt.with_only_columns(pk,maintain_column_froms=True))))
     if high is None:return
     last=None
+    total=0
     while True:
         page=stmt.where(pk<=high)
         if last is not None:page=page.where(pk>last)
-        key_result=query.session.scalars(page.with_only_columns(pk,maintain_column_froms=True).distinct().order_by(pk.asc()).limit(size))
+        limit=size if maximum is None else min(size,maximum-total+1)
+        key_result=query.session.scalars(page.with_only_columns(pk,maintain_column_froms=True).distinct().order_by(pk.asc()).limit(limit))
         try:keys=list(key_result)
         finally:key_result.close()
         if not keys:return
+        total+=len(keys)
+        if maximum is not None and total>maximum:raise ValueError('Row budget exceeded')
         result=query.session.scalars(stmt.where(pk.in_(keys)).order_by(pk.asc()))
         try:rows=list(result.unique())
         finally:result.close()
         last=keys[-1]
         if rows:yield rows
-        if len(keys)<size:return
+        if last>=high or len(keys)<limit:return
 
 
-def lazy_rows(query,size=100):
-    for page in chunks(query,size):yield from page
+def lazy_rows(query,size=100,*,maximum=None):
+    from contextlib import closing
+    with closing(chunks(query,size,maximum=maximum)) as pages:
+        for page in pages:yield from page
 
 
 @contextmanager
