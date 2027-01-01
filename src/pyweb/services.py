@@ -360,6 +360,32 @@ class Cache:
                 else:self._data.pop(key,None)
             return result
 
+    def replace_many_for(self, entries):
+        """Replace live entries with new values and optional individual TTLs."""
+        import math
+        if not isinstance(entries, dict) or len(entries) > 500:
+            raise ValueError("Invalid cache batch")
+        prepared = {}
+        for key, pair in entries.items():
+            if not isinstance(key, str) or not key or not isinstance(pair, (tuple, list)) or len(pair) != 2:
+                raise ValueError("Invalid cache batch")
+            value, ttl = pair
+            if ttl is not None and (type(ttl) not in (int, float) or not 0 < ttl <= 31536000 or not math.isfinite(ttl)):
+                raise ValueError("Invalid TTL")
+            prepared[key] = (value, ttl)
+        with self._lock:
+            now = time.monotonic()
+            result = {}
+            for key, (value, ttl) in prepared.items():
+                entry = self._data.get(key)
+                live = entry is not None and entry[1] > now
+                result[key] = live
+                if live:
+                    self._data[key] = (value, entry[1] if ttl is None else now + ttl)
+                else:
+                    self._data.pop(key, None)
+            return result
+
     def increment_many(self,amounts,*,ttl=60):
         import math
         if not isinstance(amounts,dict) or len(amounts)>500 or any(not isinstance(k,str) or not k or type(v) is not int for k,v in amounts.items()) or type(ttl) not in (int,float) or not 0<ttl<=31536000 or not math.isfinite(ttl): raise ValueError('Invalid counter batch')
