@@ -402,7 +402,7 @@ class Validator:
                 errors[index] = exc.errors
         return {"valid": valid, "errors": errors}
 
-    def named_batch_report(self,rows,*,maximum=100,aliases=None):
+    def named_batch_report(self,rows,*,maximum=100,aliases=None,defaults=None):
         """Validate named records and preserve their caller-selected identifiers."""
         if type(maximum) is not int or not 1<=maximum<=1000 or not isinstance(rows,Mapping) or len(rows)>maximum:
             raise ValueError("Invalid named batch")
@@ -410,6 +410,10 @@ class Validator:
             if not isinstance(aliases,Mapping) or any(not isinstance(k,str) or not k or not isinstance(v,str) or v not in self.fields for k,v in aliases.items()):
                 raise ValueError("Invalid aliases")
             aliases=dict(aliases)
+        if defaults is None:defaults={}
+        if not isinstance(defaults,Mapping) or any(key not in self.fields for key in defaults):
+            raise ValueError("Invalid validation defaults")
+        defaults=dict(defaults)
         entries=tuple(rows.items())
         if any(not isinstance(key,str) or not key.strip() or len(key)>128 or
                any(ord(ch)<32 or ord(ch)==127 for ch in key) for key,_ in entries):
@@ -418,14 +422,23 @@ class Validator:
         prepared=[(key,dict(row) if isinstance(row,Mapping) else row) for key,row in entries]
         valid,errors={},{}
         for key,row in prepared:
-            try:valid[key]=self.validate_mapped(row,aliases) if aliases is not None and isinstance(row,Mapping) else self.validate(row)
+            try:
+                if isinstance(row,Mapping):
+                    normalized={}
+                    for field,value in row.items():
+                        target=aliases.get(field,field) if aliases is not None else field
+                        if target in normalized:
+                            raise ValidationError(self._format_errors({"_payload":["Ambiguous field aliases."]}))
+                        normalized[target]=value
+                    row={**defaults,**normalized}
+                valid[key]=self.validate(row)
             except ValidationError as exc:errors[key]=exc.errors
         return {"valid":valid,"errors":errors}
 
-    def validate_named_batch(self,rows,*,maximum=100,aliases=None):
+    def validate_named_batch(self,rows,*,maximum=100,aliases=None,defaults=None):
         """Validate all named records, reporting failures with JSON Pointer paths."""
         from .json_serialization import pointer_join
-        report=self.named_batch_report(rows,maximum=maximum,aliases=aliases)
+        report=self.named_batch_report(rows,maximum=maximum,aliases=aliases,defaults=defaults)
         if report["errors"]:
             errors={}
             for key,fields in report["errors"].items():
@@ -435,7 +448,7 @@ class Validator:
             raise ValidationError(errors)
         return report["valid"]
 
-    def validate_named_at(self,payload,key,*,maximum=100,aliases=None):
+    def validate_named_at(self,payload,key,*,maximum=100,aliases=None,defaults=None):
         """Validate a nested named record mapping using JSON Pointer error paths."""
         from .json_serialization import pointer_join
         if not isinstance(key,str) or not key or len(key)>128 or any(ord(ch)<32 or ord(ch)==127 for ch in key):
@@ -452,7 +465,7 @@ class Validator:
             raise ValidationError({prefix:["Must be an object."]})
         if len(rows)>maximum:
             raise ValidationError({prefix:["Object exceeds limit."]})
-        try:return self.validate_named_batch(rows,maximum=maximum,aliases=aliases)
+        try:return self.validate_named_batch(rows,maximum=maximum,aliases=aliases,defaults=defaults)
         except ValidationError as exc:
             raise ValidationError({prefix+path:messages for path,messages in exc.errors.items()}) from exc
 
