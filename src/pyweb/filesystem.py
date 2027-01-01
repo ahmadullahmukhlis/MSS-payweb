@@ -228,9 +228,12 @@ class Storage:
         return self.metadata(name)["size"]
 
     def copy(self, source, destination, *, overwrite=True, max_bytes=None):
-        with self.open_read(source) as stream:
-            return self.put_stream(destination, iter(lambda: stream.read(65536), b''),
-                                   overwrite=overwrite,max_bytes=max_bytes)
+        if type(overwrite) is not bool:raise ValueError("Expected boolean overwrite policy")
+        if max_bytes is not None and (type(max_bytes) is not int or max_bytes<0):
+            raise ValueError("Invalid byte limit")
+        stream=self.iter_chunks(source,max_bytes=max_bytes)
+        try:return self.put_stream(destination,stream,overwrite=overwrite,max_bytes=max_bytes)
+        finally:stream.close()
 
     def copy_verified(self,source,destination,expected,*,max_bytes=None,overwrite=False,expected_size=None):
         """Publish a copy only when its streamed SHA-256 matches."""
