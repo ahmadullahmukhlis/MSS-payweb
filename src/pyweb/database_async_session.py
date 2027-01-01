@@ -140,6 +140,10 @@ async def async_savepoint_batch(session,callbacks,*,seconds=None):
 
 async def async_savepoint_authorized(session,callback,*,actor,authorize):
     if actor is None or not callable(authorize):raise PermissionError("Savepoint denied")
+    _preflight_savepoint_callback(callback)
+    for candidate in (authorize,getattr(authorize,"__call__",None)):
+        if inspect.isgeneratorfunction(candidate) or inspect.isasyncgenfunction(candidate):
+            raise PermissionError("Savepoint denied")
     decision=authorize(actor)
     if inspect.isawaitable(decision):decision=await decision
     if inspect.iscoroutine(decision):decision.close()
