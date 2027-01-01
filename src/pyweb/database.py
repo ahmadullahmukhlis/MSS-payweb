@@ -1448,22 +1448,35 @@ class Database:
                 finally:result.close()
             return tuple(counts)
 
-    def execute_named_transaction(self,operations):
+    def execute_named_transaction(self,operations,*,expected_counts=None):
         """Execute named statement/parameter pairs in one transaction."""
         from collections.abc import Mapping
         if not isinstance(operations,Mapping) or not 1<=len(operations)<=100:
             raise ValueError("Invalid named transaction operations")
+        from sqlalchemy.sql import Executable
+        if expected_counts is None:expected_counts={}
+        if not isinstance(expected_counts,Mapping) or any(name not in operations or type(count) is not int or count<0 for name,count in expected_counts.items()):
+            raise ValueError("Invalid expected row counts")
+        expected_counts=dict(expected_counts)
         entries=tuple(operations.items())
         prepared=[]
         for name,item in entries:
             if not isinstance(name,str) or not name.strip() or len(name)>128 or any(ord(ch)<32 or ord(ch)==127 for ch in name):
                 raise ValueError("Invalid operation name")
-            if not isinstance(item,(tuple,list)) or len(item)!=2 or not isinstance(item[1],Mapping):
+            if not isinstance(item,(tuple,list)) or len(item)!=2 or not isinstance(item[0],Executable) or not isinstance(item[1],Mapping):
                 raise ValueError("Invalid transaction operation")
             prepared.append((item[0],dict(item[1])))
         names=tuple(name for name,_ in entries)
         if len(set(names))!=len(names):raise ValueError("Duplicate operation name")
-        return dict(zip(names,self.execute_transaction(prepared),strict=True))
+        with self.transaction() as session:
+            counts={}
+            for name,(statement,params) in zip(names,prepared,strict=True):
+                result=session.execute(statement,params)
+                try:count=result.rowcount
+                finally:result.close()
+                if name in expected_counts and count!=expected_counts[name]:raise ValueError("Unexpected row count")
+                counts[name]=count
+            return counts
 
     def run_named_sequence(self,callbacks):
         """Execute named callbacks in one transaction and return ordered results."""
