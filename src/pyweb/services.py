@@ -1441,6 +1441,14 @@ class Gate:
             raise HTTPException(403,"Forbidden")
         return True
 
+    def execute_authorized_any(self, abilities, user, callback, *args):
+        """Run one callback only after at least one selected policy grants."""
+        from .orm_tools import sync_call
+        if not callable(callback):
+            raise TypeError("Expected callback")
+        self.authorize_any(abilities, user, *args)
+        return sync_call(callback)
+
     def execute_authorized(self,ability,user,callback,*args):
         from .orm_tools import sync_call
         if not callable(callback):
