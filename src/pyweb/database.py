@@ -1594,12 +1594,18 @@ class Database:
 
     def scalar_map(self, statements):
         from collections.abc import Mapping
+        from sqlalchemy.sql import Executable
         if not isinstance(statements,Mapping) or not 1<=len(statements)<=100 or any(not isinstance(k,str) or not k or not isinstance(v,(list,tuple)) or len(v)!=2 or not isinstance(v[1],Mapping) for k,v in statements.items()):
             raise ValueError("Invalid statement mapping")
+        entries=tuple(statements.items())
+        if any(not isinstance(stmt,Executable) or not key.strip() or len(key)>128 or any(ord(ch)<32 or ord(ch)==127 for ch in key) for key,(stmt,_) in entries):
+            raise ValueError('Invalid statement mapping')
+        if len({key for key,_ in entries})!=len(entries):raise ValueError('Duplicate statement name')
+        prepared=tuple((key,stmt,dict(params)) for key,(stmt,params) in entries)
         with self.transaction() as session:
             values={}
-            for key,(stmt,params) in statements.items():
-                result=session.execute(stmt,dict(params))
+            for key,stmt,params in prepared:
+                result=session.execute(stmt,params)
                 try:values[key]=result.scalar_one()
                 finally:result.close()
             return values
