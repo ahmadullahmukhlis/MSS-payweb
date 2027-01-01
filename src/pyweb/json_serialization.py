@@ -38,10 +38,11 @@ def _unique_pairs(pairs):
         result[key]=value
     return result
 
-def strict_loads(value,*,max_bytes=1048576,max_depth=64):
+def strict_loads(value,*,max_bytes=1048576,max_depth=64,max_nodes=None):
     import math
     if type(max_bytes) is not int or max_bytes<1 or type(max_depth) is not int or not 1<=max_depth<=128:
         raise ValueError("Invalid JSON budget")
+    if max_nodes is not None and (type(max_nodes) is not int or max_nodes<1):raise ValueError("Invalid JSON node budget")
     if isinstance(value,bytes):
         if len(value)>max_bytes:raise ValueError("JSON exceeds byte budget")
         value=value.decode("utf-8")
@@ -49,8 +50,13 @@ def strict_loads(value,*,max_bytes=1048576,max_depth=64):
     try:result=json.loads(value,object_pairs_hook=_unique_pairs,parse_constant=_reject,parse_float=_finite_float)
     except RecursionError:raise ValueError("JSON exceeds depth budget") from None
     stack=[(result,0)]
+    seen=0
     while stack:
         item,depth=stack.pop()
+        seen+=1
+        if max_nodes is not None:
+            if seen>max_nodes or (isinstance(item,(dict,list)) and len(item)>max_nodes-seen-len(stack)):
+                raise ValueError("JSON exceeds node budget")
         if depth>max_depth:raise ValueError("JSON exceeds depth budget")
         if isinstance(item,float) and not math.isfinite(item):raise ValueError("Nonfinite JSON number")
         if isinstance(item,str):item.encode("utf-8")
