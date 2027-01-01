@@ -436,17 +436,21 @@ class Storage:
             lines.pop()
         return [line.removesuffix("\r") for line in lines]
 
-    def iter_lines(self,name,*,max_line_bytes=65536,max_file_bytes=None):
+    def iter_lines(self,name,*,max_line_bytes=65536,max_file_bytes=None,max_lines=None):
         if type(max_line_bytes) is not int or not 1<=max_line_bytes<=16*1048576: raise ValueError('Invalid line budget')
         if max_file_bytes is not None and (type(max_file_bytes) is not int or max_file_bytes<0):
             raise ValueError("Invalid file byte budget")
+        if max_lines is not None and (type(max_lines) is not int or max_lines<1):raise ValueError("Invalid line count budget")
         total=0
+        count=0
         with self.open_read(name) as stream:
             while True:
                 allowance=max_line_bytes
                 if max_file_bytes is not None:allowance=min(allowance,max_file_bytes-total)
                 line=stream.readline(allowance+1)
                 if not line: return
+                count+=1
+                if max_lines is not None and count>max_lines:raise ValueError("Too many physical lines")
                 if len(line)>max_line_bytes: raise ValueError('Storage line exceeds budget')
                 total+=len(line)
                 if max_file_bytes is not None and total>max_file_bytes:
@@ -480,7 +484,7 @@ class Storage:
         if type(max_records) is not int or max_records<1:raise ValueError("Invalid record budget")
         return strict_lines(self.get_text(name,max_bytes=max_bytes),max_records=max_records,max_bytes=max_bytes,max_depth=max_depth,max_nodes=max_nodes)
 
-    def iter_json_lines(self,name,*,max_line_bytes=65536,max_records=1000,max_bytes=None,max_depth=64,max_file_bytes=None,max_nodes=None):
+    def iter_json_lines(self,name,*,max_line_bytes=65536,max_records=1000,max_bytes=None,max_depth=64,max_file_bytes=None,max_nodes=None,max_lines=None):
         """Stream JSON records under per-line, optional total-content and depth budgets."""
         from .json_serialization import strict_loads
         if type(max_records) is not int or not 1<=max_records<=100000: raise ValueError('Invalid record budget')
@@ -489,7 +493,7 @@ class Storage:
         if max_nodes is not None and (type(max_nodes) is not int or max_nodes<1):raise ValueError("Invalid JSON node budget")
         count=0
         total=0
-        lines=self.iter_lines(name,max_line_bytes=max_line_bytes,max_file_bytes=max_file_bytes)
+        lines=self.iter_lines(name,max_line_bytes=max_line_bytes,max_file_bytes=max_file_bytes,max_lines=max_lines)
         try:
             for line in lines:
                 total+=len(line.encode("utf-8"))
