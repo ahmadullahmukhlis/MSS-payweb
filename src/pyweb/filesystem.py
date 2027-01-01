@@ -74,7 +74,9 @@ class Storage:
             if self.exists(name):
                 yield from self.iter_chunks(name)
             yield from chunks
-        return self.put_stream(name, combined(), max_bytes=max_bytes)
+        stream=combined()
+        try:return self.put_stream(name,stream,max_bytes=max_bytes)
+        finally:stream.close()
 
     def append(self, name, data, *, max_bytes=10485760):
         if not isinstance(data, (bytes, bytearray, memoryview)):
@@ -91,7 +93,9 @@ class Storage:
             yield data
             if self.exists(name):
                 yield from self.iter_chunks(name)
-        return self.put_stream(name, combined(), max_bytes=max_bytes)
+        stream=combined()
+        try:return self.put_stream(name,stream,max_bytes=max_bytes)
+        finally:stream.close()
 
     def append_text(self, name, text, *, max_bytes=10485760):
         if not isinstance(text, str):
@@ -229,12 +233,19 @@ class Storage:
             raise ValueError("Invalid SHA-256 checksum")
         if expected_size is not None and (type(expected_size) is not int or expected_size<0 or (max_bytes is not None and (type(max_bytes) is not int or expected_size>max_bytes))):
             raise ValueError("Invalid expected size")
+        if max_bytes is not None and (type(max_bytes) is not int or max_bytes<0):raise ValueError("Invalid byte limit")
         digest=hashlib.sha256()
         def chunks():
             size=0
             with self.open_read(source) as stream:
-                for chunk in iter(lambda:stream.read(65536),b""):
+                while True:
+                    allowance=65536
+                    if max_bytes is not None:allowance=min(allowance,max_bytes-size+1)
+                    if expected_size is not None:allowance=min(allowance,expected_size-size+1)
+                    chunk=stream.read(allowance)
+                    if not chunk:break
                     size+=len(chunk)
+                    if max_bytes is not None and size>max_bytes:raise ValueError("Storage byte limit exceeded")
                     if expected_size is not None and size>expected_size:raise ValueError("Storage size mismatch")
                     digest.update(chunk)
                     yield chunk
