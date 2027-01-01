@@ -1836,6 +1836,12 @@ class Scheduler:
     def next_due(self):
         return min((job[2] for job in self.jobs),default=None)
 
+    def next_due_for(self, callback):
+        """Return the earliest deadline for a callback identity, or None."""
+        if not callable(callback):
+            raise ValueError("Invalid callback")
+        return min((job[2] for job in self.jobs if job[1] is callback), default=None)
+
     def due_count(self,now):
         return len(self.due_callbacks(now))
 
