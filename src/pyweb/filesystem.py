@@ -668,16 +668,24 @@ class Storage:
         data = self.read_range(source, offset, length)
         return self.put_stream(destination, (data,), max_bytes=length, overwrite=overwrite)
 
-    def concatenate_files(self, names, destination, *, max_bytes, overwrite=False):
+    def concatenate_files(self, names, destination, *, max_bytes, overwrite=False, max_source_bytes=None):
+        """Atomically concatenate files with aggregate and per-source byte limits."""
         if not isinstance(names, (list, tuple)) or not 1 <= len(names) <= 100 or type(max_bytes) is not int or max_bytes < 0:
             raise ValueError("Invalid concatenation")
+        if max_source_bytes is not None and (type(max_source_bytes) is not int or max_source_bytes < 0):
+            raise ValueError("Invalid source byte budget")
+        names = tuple(names)
         paths = [self.path(name) for name in names]
         target = self.path(destination)
         if target in paths:
             raise ValueError("Destination overlaps source")
         def chunks():
+            remaining = max_bytes
             for name in names:
-                yield from self.iter_chunks(name)
+                limit = remaining if max_source_bytes is None else min(remaining, max_source_bytes)
+                for chunk in self.iter_chunks(name, max_bytes=limit):
+                    remaining -= len(chunk)
+                    yield chunk
         stream=chunks()
         try:return self.put_stream(destination,stream,max_bytes=max_bytes,overwrite=overwrite)
         finally:stream.close()
