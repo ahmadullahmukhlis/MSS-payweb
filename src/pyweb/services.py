@@ -1167,6 +1167,22 @@ class Events:
             self.listen(event, listener)
         return len(listeners)
 
+    def listen_mapping(self, registrations):
+        """Register event/listener pairs only after all entries pass validation."""
+        if not isinstance(registrations, (list, tuple)) or len(registrations) > 100:
+            raise ValueError("Invalid listener batch")
+        prepared = []
+        for pair in registrations:
+            if not isinstance(pair, (list, tuple)) or len(pair) != 2:
+                raise ValueError("Invalid registration")
+            event, listener = pair
+            if not isinstance(event, str) or not event.strip() or not self._valid_listener(listener):
+                raise ValueError("Invalid registration")
+            prepared.append((event, listener))
+        for event, listener in prepared:
+            self.listen(event, listener)
+        return len(prepared)
+
     def subscribe(self, event, listener):
         from contextlib import contextmanager
         from inspect import iscoroutinefunction,isasyncgenfunction
