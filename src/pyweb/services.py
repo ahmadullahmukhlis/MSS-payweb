@@ -622,6 +622,23 @@ class Cache:
                 raise KeyError(key)
             return self._data[key][0]
 
+    def get_many_or_fail(self, keys):
+        """Return selected live values or raise KeyError for the first missing key."""
+        if not isinstance(keys, (list, tuple)) or len(keys) > 500:
+            raise ValueError("Invalid cache selection")
+        keys = tuple(keys)
+        if any(not isinstance(key, str) or not key for key in keys) or len(set(keys)) != len(keys):
+            raise ValueError("Invalid cache selection")
+        with self._lock:
+            now = time.monotonic()
+            result = {}
+            for key in keys:
+                entry = self._data.get(key)
+                if entry is None or entry[1] <= now:
+                    raise KeyError(key)
+                result[key] = entry[0]
+            return result
+
     def swap(self, key, value, *, ttl=60):
         with self._lock:
             old = self.get(key)
