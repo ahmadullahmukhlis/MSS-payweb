@@ -1385,6 +1385,18 @@ class Gate:
         self.authorize(ability,user,*args)
         return sync_call(callback)
 
+    def resource_decision_report(self, ability, user, resources):
+        """Return ordered resource decisions and grant counts from one evaluation."""
+        if not isinstance(ability, str) or not ability.strip():
+            raise ValueError("Invalid ability")
+        if not isinstance(resources, (list, tuple)) or len(resources) > 100:
+            raise ValueError("Invalid resource selection")
+        snapshot = tuple(resources)
+        decisions = self.decisions_for_resources(ability, user, snapshot)
+        granted = sum(decisions)
+        return {"decisions": tuple(zip(snapshot, decisions)),
+                "granted": granted, "denied": len(snapshot) - granted}
+
     def decisions_for_resources(self,ability,user,resources):
         if not isinstance(resources,(tuple,list)) or len(resources)>100:
             raise ValueError("Invalid resources")
