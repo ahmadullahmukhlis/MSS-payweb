@@ -1997,6 +1997,29 @@ class Views:
         if not isinstance(names,(list,tuple)) or len(names)>32 or any(not isinstance(name,str) or not name.strip() for name in names) or len(set(names))!=len(names): raise ValueError('Invalid view selection')
         return {name:self.render_text(name,**data) for name in names}
 
+    def render_many_bounded(self, names, *, max_bytes=1048576, **data):
+        """Render selected templates under one cumulative UTF-8 output limit."""
+        if type(max_bytes) is not int or not 0 <= max_bytes <= 16777216:
+            raise ValueError("Invalid output budget")
+        if not isinstance(names, (list, tuple)) or len(names) > 32 or any(
+                not isinstance(name, str) or not name.strip() for name in names) or len(set(names)) != len(names):
+            raise ValueError("Invalid view selection")
+        templates = [(name, self.env.get_template(name)) for name in names]
+        result = {}
+        for name, template in templates:
+            parts = []
+            generated = template.generate(**data)
+            try:
+                for part in generated:
+                    max_bytes -= len(part.encode("utf-8"))
+                    if max_bytes < 0:
+                        raise ValueError("View output exceeds budget")
+                    parts.append(part)
+            finally:
+                generated.close()
+            result[name] = "".join(parts)
+        return result
+
     def variables(self,name):
         from jinja2 import meta
         source,_,_=self.env.loader.get_source(self.env,name)
