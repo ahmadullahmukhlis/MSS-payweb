@@ -453,6 +453,20 @@ class Cache:
         if not isinstance(amounts,dict) or any(type(v) is not int or v<0 for v in amounts.values()): raise ValueError('Invalid decrements')
         return self.increment_many({k:-v for k,v in amounts.items()},ttl=ttl)
 
+    def decrement_many_for(self, entries):
+        """Atomically decrement counters with individual initial lifetimes."""
+        if not isinstance(entries, dict) or len(entries) > 500:
+            raise ValueError("Invalid counter batch")
+        amounts = {}
+        for key, pair in entries.items():
+            if not isinstance(pair, (tuple, list)) or len(pair) != 2:
+                raise ValueError("Invalid counter batch")
+            amount, ttl = pair
+            if type(amount) is not int or amount < 0:
+                raise ValueError("Invalid decrement")
+            amounts[key] = (-amount, ttl)
+        return self.increment_many_for(amounts)
+
     def remember_many(self,keys,loader,*,ttl=60):
         from .orm_tools import sync_call
         import math
