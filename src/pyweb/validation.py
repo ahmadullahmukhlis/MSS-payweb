@@ -418,6 +418,19 @@ class Validator:
             except ValidationError as exc:errors[key]=exc.errors
         return {"valid":valid,"errors":errors}
 
+    def validate_named_batch(self,rows,*,maximum=100):
+        """Validate all named records, reporting failures with JSON Pointer paths."""
+        from .json_serialization import pointer_join
+        report=self.named_batch_report(rows,maximum=maximum)
+        if report["errors"]:
+            errors={}
+            for key,fields in report["errors"].items():
+                for field,messages in fields.items():
+                    path=pointer_join(key) if field=="_payload" else pointer_join(key,field)
+                    errors[path]=messages
+            raise ValidationError(errors)
+        return report["valid"]
+
     def validate_at(self, payload, key):
         if not isinstance(key,str) or not key or "." in key:
             raise ValueError("Expected a single object field name")
