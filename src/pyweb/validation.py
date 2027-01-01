@@ -435,7 +435,7 @@ class Validator:
             raise ValidationError(errors)
         return report["valid"]
 
-    def validate_named_at(self,payload,key,*,maximum=100):
+    def validate_named_at(self,payload,key,*,maximum=100,aliases=None):
         """Validate a nested named record mapping using JSON Pointer error paths."""
         from .json_serialization import pointer_join
         if not isinstance(key,str) or not key or len(key)>128 or any(ord(ch)<32 or ord(ch)==127 for ch in key):
@@ -452,7 +452,7 @@ class Validator:
             raise ValidationError({prefix:["Must be an object."]})
         if len(rows)>maximum:
             raise ValidationError({prefix:["Object exceeds limit."]})
-        try:return self.validate_named_batch(rows,maximum=maximum)
+        try:return self.validate_named_batch(rows,maximum=maximum,aliases=aliases)
         except ValidationError as exc:
             raise ValidationError({prefix+path:messages for path,messages in exc.errors.items()}) from exc
 
