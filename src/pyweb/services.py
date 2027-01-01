@@ -1220,6 +1220,15 @@ class Events:
             raise ValueError("Invalid event prefix")
         return tuple(name for name in self.event_names() if name.startswith(prefix))
 
+    def forget_under(self, prefix, *, maximum=100):
+        """Remove selected event registrations only within a bounded prefix."""
+        if type(maximum) is not int or not 1 <= maximum <= 1000:
+            raise ValueError("Invalid event budget")
+        names = self.event_names_under(prefix)
+        if len(names) > maximum:
+            raise ValueError("Event selection exceeds limit")
+        return {name: self.forget(name) for name in names}
+
     def dispatch_required(self, event, payload=None):
         from .orm_tools import sync_call
         listeners = self.listeners(event)
