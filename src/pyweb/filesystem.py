@@ -222,17 +222,23 @@ class Storage:
             return self.put_stream(destination, iter(lambda: stream.read(65536), b''),
                                    overwrite=overwrite,max_bytes=max_bytes)
 
-    def copy_verified(self,source,destination,expected,*,max_bytes=None,overwrite=False):
+    def copy_verified(self,source,destination,expected,*,max_bytes=None,overwrite=False,expected_size=None):
         """Publish a copy only when its streamed SHA-256 matches."""
         import hashlib,hmac,re
         if not isinstance(expected,str) or not re.fullmatch(r"[A-Fa-f0-9]{64}",expected):
             raise ValueError("Invalid SHA-256 checksum")
+        if expected_size is not None and (type(expected_size) is not int or expected_size<0 or (max_bytes is not None and (type(max_bytes) is not int or expected_size>max_bytes))):
+            raise ValueError("Invalid expected size")
         digest=hashlib.sha256()
         def chunks():
+            size=0
             with self.open_read(source) as stream:
                 for chunk in iter(lambda:stream.read(65536),b""):
+                    size+=len(chunk)
+                    if expected_size is not None and size>expected_size:raise ValueError("Storage size mismatch")
                     digest.update(chunk)
                     yield chunk
+            if expected_size is not None and size!=expected_size:raise ValueError("Storage size mismatch")
             if not hmac.compare_digest(digest.hexdigest(),expected.lower()):
                 raise ValueError("Storage checksum mismatch")
         stream=chunks()
