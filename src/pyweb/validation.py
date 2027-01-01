@@ -402,6 +402,22 @@ class Validator:
                 errors[index] = exc.errors
         return {"valid": valid, "errors": errors}
 
+    def named_batch_report(self,rows,*,maximum=100):
+        """Validate named records and preserve their caller-selected identifiers."""
+        if type(maximum) is not int or not 1<=maximum<=1000 or not isinstance(rows,Mapping) or len(rows)>maximum:
+            raise ValueError("Invalid named batch")
+        entries=tuple(rows.items())
+        if any(not isinstance(key,str) or not key.strip() or len(key)>128 or
+               any(ord(ch)<32 or ord(ch)==127 for ch in key) for key,_ in entries):
+            raise ValueError("Invalid record identifier")
+        if len({key for key,_ in entries})!=len(entries):raise ValueError("Duplicate record identifier")
+        prepared=[(key,dict(row) if isinstance(row,Mapping) else row) for key,row in entries]
+        valid,errors={},{}
+        for key,row in prepared:
+            try:valid[key]=self.validate(row)
+            except ValidationError as exc:errors[key]=exc.errors
+        return {"valid":valid,"errors":errors}
+
     def validate_at(self, payload, key):
         if not isinstance(key,str) or not key or "." in key:
             raise ValueError("Expected a single object field name")
