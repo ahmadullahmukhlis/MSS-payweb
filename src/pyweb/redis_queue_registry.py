@@ -110,6 +110,16 @@ class RedisQueueRegistry:
         target.redis_queues=self.queues
         return target
 
+    def attached(self,target):
+        """Temporarily expose this registry for discovery without transferring ownership."""
+        from contextlib import contextmanager
+        @contextmanager
+        def scope():
+            self.attach(target)
+            try:yield target
+            finally:self.detach(target)
+        return scope()
+
     def detach(self,target):
         """Remove only this registry's queue mapping from a discovery target."""
         if getattr(target,"redis_queues",None) is not self.queues:return False
