@@ -74,8 +74,7 @@ class RedisQueueRegistry:
             if not isinstance(rows,Mapping) or len(rows)>1000:raise ValueError("Invalid handler inventory")
             inventories[name]=dict(rows)
             for key,handler in rows.items():
-                _label(key)
-                if not callable(handler):raise TypeError("Expected handler")
+                RedisQueue._validate_handler(key,handler)
         self._owned=client is None
         if client is None:
             import redis
@@ -89,7 +88,7 @@ class RedisQueueRegistry:
             for name in settings.names:
                 queue=RedisQueue(client,name,namespace=settings.namespace,max_attempts=settings.max_attempts,
                                  lease_seconds=settings.lease_seconds,max_bytes=settings.max_bytes)
-                for key,handler in inventories[name].items():queue.register(key,handler)
+                if inventories[name]:queue.register_many(inventories[name])
                 queues[name]=queue
             self.queues=MappingProxyType(queues)
         except BaseException:
