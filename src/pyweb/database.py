@@ -717,6 +717,10 @@ class Query:
         items=self.paginate(page,per_page); total=self.count(); return {'data':items,'total':total,'page':page,'per_page':per_page,'last_page':(total+per_page-1)//per_page}
     def page_models(self,page=1,per_page=20,*,descending=False):
         """Page distinct identities in primary-key order, independent of join multiplicity."""
+        result,_=self._page_model_selection(page,per_page,descending=descending)
+        return result
+
+    def _page_model_selection(self,page,per_page,*,descending=False):
         if type(page) is not int or type(per_page) is not int or not 1<=page<2**63 or not 1<=per_page<=100 or (page-1)*per_page>=2**63:
             raise ValueError("Invalid pagination")
         if any(getattr(self.statement,key) is not None for key in ("_limit_clause","_offset_clause","_fetch_clause")):
@@ -731,13 +735,13 @@ class Query:
         try:identities=[tuple(row) for row in result.all()]
         finally:result.close()
         selected=identities[:per_page]
-        if not selected:return {"data":[],"page":page,"per_page":per_page,"has_more":False}
+        if not selected:return {"data":[],"page":page,"per_page":per_page,"has_more":False},None
         from sqlalchemy import and_,or_
         condition=or_(*(and_(*(key==value for key,value in zip(keys,row,strict=True))) for row in selected))
         result=self.session.scalars(scoped.where(condition).order_by(None).order_by(*ordering))
         try:items=result.unique().all()
         finally:result.close()
-        return {"data":items,"page":page,"per_page":per_page,"has_more":len(identities)>per_page}
+        return {"data":items,"page":page,"per_page":per_page,"has_more":len(identities)>per_page},selected[-1]
 
     def cursor_page_models(self,*,after=None,before=None,per_page=20,descending=False):
         """Read a distinct model page after a complete primary-key identity."""
@@ -757,9 +761,9 @@ class Query:
             from sqlalchemy import and_,or_
             query=query.filter(or_(*(and_(*(keys[j]==values[j] for j in range(i)),key<values[i])
                                      for i,key in enumerate(keys))))
-        result=query.page_models(1,per_page,descending=descending)
+        result,boundary=query._page_model_selection(1,per_page,descending=descending)
         rows=result["data"]
-        cursor=inspect(rows[-1]).identity if result["has_more"] and rows else None
+        cursor=boundary if result["has_more"] else None
         return {"data":rows,"per_page":per_page,"has_more":result["has_more"],"next_cursor":cursor}
 
     def resource_cursor_page_models(self,*,after=None,before=None,per_page=20,fields,relations=None,descending=False):
