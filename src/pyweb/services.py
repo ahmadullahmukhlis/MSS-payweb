@@ -589,6 +589,26 @@ class Cache:
             self._data[key] = (self._data[key][0], float("inf"))
             return True
 
+    def persist_many(self, keys):
+        """Remove expiration from selected live entries under one lock."""
+        if not isinstance(keys, (list, tuple)) or len(keys) > 500:
+            raise ValueError("Invalid cache selection")
+        keys = tuple(keys)
+        if any(not isinstance(key, str) or not key for key in keys) or len(set(keys)) != len(keys):
+            raise ValueError("Invalid cache selection")
+        with self._lock:
+            now = time.monotonic()
+            result = {}
+            for key in keys:
+                entry = self._data.get(key)
+                live = entry is not None and entry[1] > now
+                result[key] = live
+                if live:
+                    self._data[key] = (entry[0], float("inf"))
+                else:
+                    self._data.pop(key, None)
+            return result
+
     def add_forever(self, key, value):
         with self._lock:
             if self.has(key):
