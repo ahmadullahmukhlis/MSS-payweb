@@ -288,6 +288,14 @@ class RedisQueue:
     def cancel(self,id):
         return self._mutation_result(self._run("cancel",_identity(id)))
 
+    def cancel_many(self,identities):
+        """Cancel selected jobs individually; the batch is not atomic."""
+        if not isinstance(identities,(list,tuple)) or len(identities)>100:
+            raise ValueError("Invalid job selection")
+        identities=tuple(_identity(identity) for identity in identities)
+        if len(set(identities))!=len(identities):raise ValueError("Duplicate job identity")
+        return {identity:self.cancel(identity) for identity in identities}
+
     def retry(self,id,*,confirmed=False,delay=0):
         if confirmed is not True:raise PermissionError("Retry confirmation required")
         return self._mutation_result(self._run("retry",_identity(id),_integer(delay,0,365*86400)*1000))
