@@ -71,6 +71,21 @@ class RedisSubscription:
             return None
         return event
 
+    def receive_many(self,*,limit=100,timeout=1):
+        """Read up to limit events, stopping at the first absent or invalid frame."""
+        if type(limit) is not int or not 1<=limit<=100:
+            raise ValueError("Invalid receive limit")
+        timeout=_timeout(timeout)
+        deadline=time.monotonic()+timeout
+        events=[]
+        for index in range(limit):
+            remaining=max(0,deadline-time.monotonic())
+            if index and timeout>0 and remaining==0:break
+            event=self.receive(remaining)
+            if event is None:break
+            events.append(event)
+        return events
+
 
 class RedisBroadcast:
     """Synchronous Pub/Sub adapter. Create one subscription per consumer."""
