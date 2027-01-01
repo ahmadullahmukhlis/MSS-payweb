@@ -1763,6 +1763,29 @@ class Scheduler:
             if job[1] is callback: job[0]=seconds; count+=1
         return count
 
+    def reschedule_many(self, entries):
+        """Validate all requested intervals before updating scheduled callbacks."""
+        import math
+        if not isinstance(entries, (list, tuple)) or len(entries) > 100:
+            raise ValueError("Invalid schedule batch")
+        prepared = {}
+        for pair in entries:
+            if not isinstance(pair, (list, tuple)) or len(pair) != 2:
+                raise ValueError("Invalid schedule entry")
+            callback, seconds = pair
+            if (not callable(callback) or id(callback) in prepared or
+                    type(seconds) not in (int, float) or not 0 < seconds <= 31536000
+                    or not math.isfinite(seconds)):
+                raise ValueError("Invalid schedule entry")
+            prepared[id(callback)] = (callback, seconds)
+        counts = dict.fromkeys(prepared, 0)
+        for job in self.jobs:
+            identity = id(job[1])
+            if identity in prepared:
+                job[0] = prepared[identity][1]
+                counts[identity] += 1
+        return tuple(counts.values())
+
     def defer(self,callback,until):
         import math
         if not self._valid_clock(until): raise ValueError('Invalid due time')
