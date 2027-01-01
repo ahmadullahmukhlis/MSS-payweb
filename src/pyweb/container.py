@@ -267,6 +267,7 @@ class Container:
 
         def factory(container):
             kwargs = {}
+            pending = []
             for name, param in params.items():
                 if param.kind in (Parameter.VAR_POSITIONAL, Parameter.VAR_KEYWORD):
                     continue
@@ -274,9 +275,10 @@ class Container:
                     raise TypeError(f'Cannot autowire positional-only parameter {name}')
                 annotation = hints.get(name, param.annotation)
                 if annotation in container._bindings or annotation in container._instances:
-                    kwargs[name] = container.resolve(annotation)
+                    pending.append((name,annotation))
                 elif param.default is Parameter.empty:
                     raise KeyError(f'No binding for {cls.__name__}.{name}')
+            for name,annotation in pending:kwargs[name]=container.resolve(annotation)
             return cls(**kwargs)
 
         self.bind(cls, factory, singleton=singleton, scoped=scoped)
