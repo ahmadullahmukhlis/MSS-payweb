@@ -300,6 +300,14 @@ class RedisQueue:
         if confirmed is not True:raise PermissionError("Retry confirmation required")
         return self._mutation_result(self._run("retry",_identity(id),_integer(delay,0,365*86400)*1000))
 
+    def retry_many(self,delays,*,confirmed=False):
+        """Retry selected jobs individually, with all input validated before mutation."""
+        if confirmed is not True:raise PermissionError("Retry confirmation required")
+        if not isinstance(delays,dict) or len(delays)>100:
+            raise ValueError("Invalid job selection")
+        entries=tuple((_identity(identity),_integer(delay,0,365*86400)) for identity,delay in delays.items())
+        return {identity:self.retry(identity,confirmed=True,delay=delay) for identity,delay in entries}
+
     def status(self,id):
         return self._decode_status(self.client.hget(self.keys[0],_identity(id)))
 
