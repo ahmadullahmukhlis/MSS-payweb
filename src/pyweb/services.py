@@ -1268,6 +1268,25 @@ class RateLimiter:
             if len(active | permits.keys())>self.max_keys:return False
             return all(sum(t>cutoff for t in self.hits.get(k,()))+n<=self.limit for k,n in permits.items())
 
+    def retry_after_many_keys(self,permits):
+        """Seconds until a complete batch may fit; None if it exceeds capacity."""
+        import math
+        permits=self._permit_selection(permits)
+        if len(permits)>self.max_keys or any(n>self.limit for n in permits.values()):return None
+        with self.lock:
+            now=time.monotonic()
+            cutoff=now-self.seconds
+            live={k:[t for t in q if t>cutoff] for k,q in self.hits.items() if q and q[-1]>cutoff}
+            delay=0
+            for key,count in permits.items():
+                history=live.get(key,[])
+                excess=len(history)+count-self.limit
+                if excess>0:delay=max(delay,history[excess-1]+self.seconds-now)
+            other=sorted(q[-1]+self.seconds-now for k,q in live.items() if k not in permits)
+            excess=len(other)+len(permits)-self.max_keys
+            if excess>0:delay=max(delay,other[excess-1])
+            return max(0,math.ceil(delay))
+
     def permit_many_keys(self, permits):
         permits=self._permit_selection(permits)
         with self.lock:
