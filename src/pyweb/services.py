@@ -1227,6 +1227,15 @@ class Events:
             raise LookupError("No listeners registered")
         return [sync_call(fn, payload) for fn in listeners]
 
+    def dispatch_under_settled(self, prefix, payload=None, *, maximum=100):
+        """Dispatch a bounded event-name snapshot and isolate listener failures."""
+        if type(maximum) is not int or not 1 <= maximum <= 1000:
+            raise ValueError("Invalid event budget")
+        names = self.event_names_under(prefix)
+        if len(names) > maximum:
+            raise ValueError("Event selection exceeds limit")
+        return {name: self.dispatch_settled(name, payload) for name in names}
+
     def listen_when(self, event, predicate, listener):
         from .orm_tools import sync_call
         if not self._valid_listener(predicate) or not self._valid_listener(listener):
