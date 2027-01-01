@@ -325,6 +325,25 @@ class Cache:
                 result[key]=entry[0] if entry is not None and entry[1]>now else default
             return result
 
+    def pull_many_or_fail(self, keys):
+        """Remove selected keys only if every key is live."""
+        if not isinstance(keys, (list, tuple)) or len(keys) > 500:
+            raise ValueError("Invalid cache selection")
+        keys = tuple(keys)
+        if any(not isinstance(key, str) or not key for key in keys) or len(set(keys)) != len(keys):
+            raise ValueError("Invalid cache selection")
+        with self._lock:
+            now = time.monotonic()
+            result = {}
+            for key in keys:
+                entry = self._data.get(key)
+                if entry is None or entry[1] <= now:
+                    raise KeyError(key)
+                result[key] = entry[0]
+            for key in keys:
+                del self._data[key]
+            return result
+
     def forget_prefix(self,prefix,*,limit=500):
         if not isinstance(prefix,str) or not prefix: raise ValueError('Expected nonempty prefix')
         if type(limit) is not int or limit<1:raise ValueError('Invalid key limit')
