@@ -287,6 +287,10 @@ async def async_transaction_batch(factory,callbacks):
     if not isinstance(callbacks,(tuple,list)) or not 1<=len(callbacks)<=100 or any(
             not callable(cb) for cb in callbacks):raise ValueError("Invalid callback selection")
     callbacks=tuple(callbacks)
+    for callback in callbacks:
+        for candidate in (callback,getattr(callback,"__call__",None)):
+            if inspect.isgeneratorfunction(candidate) or inspect.isasyncgenfunction(candidate):
+                raise TypeError("Expected asynchronous completed callback")
     from sqlalchemy import event
     async with async_transaction(factory) as session:
         transaction=session.get_transaction()
