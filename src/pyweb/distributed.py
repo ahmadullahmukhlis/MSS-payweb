@@ -746,6 +746,25 @@ class BroadcastBus:
             finally:result.close()
         return {channel:rows.get(channel,{"count":0,"earliest_id":None,"latest_id":None}) for channel in channels}
 
+    def prune_channel_batch(self,channel,retention_seconds=86400,*,limit=500):
+        """Prune a bounded channel batch without loading message payloads."""
+        if not isinstance(channel,str) or not 1<=len(channel)<=160 or any(ord(ch)<32 or ord(ch)==127 for ch in channel):
+            raise ValueError("Invalid channel")
+        if type(retention_seconds) is not int or not 1<=retention_seconds<=31536000 or type(limit) is not int or not 1<=limit<=500:
+            raise ValueError("Invalid retention budget")
+        cutoff=int(time.time())-retention_seconds
+        condition=(Broadcast.channel==channel)&(Broadcast.created<cutoff)
+        with self.db.transaction() as session:
+            result=session.scalars(select(Broadcast.id).where(condition).order_by(Broadcast.id).limit(limit+1))
+            try:identities=list(result)
+            finally:result.close()
+            if not identities:return {"removed":0,"more":False}
+            result=session.execute(delete(Broadcast).where(condition,Broadcast.id.in_(identities[:limit])))
+            try:removed=result.rowcount
+            finally:result.close()
+            if not 0<=removed<=limit:raise RuntimeError("Invalid prune count")
+            return {"removed":removed,"more":len(identities)>limit}
+
     def prune_channel(self,channel,retention_seconds=86400):
         if not isinstance(channel,str) or not 1<=len(channel)<=160 or any(ord(ch)<32 or ord(ch)==127 for ch in channel) or type(retention_seconds) is not int or not 1<=retention_seconds<=31536000: raise ValueError('Invalid retention')
         with self.db.transaction() as s: return s.execute(delete(Broadcast).where(Broadcast.channel==channel,Broadcast.created<int(time.time())-retention_seconds)).rowcount
