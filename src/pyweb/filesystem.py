@@ -32,24 +32,29 @@ class Storage:
         """Create an empty file using atomic storage publication."""
         return self.put(name,b"",overwrite=overwrite)
 
-    def put_stream(self, name, chunks, *, max_bytes=None, overwrite=True):
+    def put_stream(self, name, chunks, *, max_bytes=None, overwrite=True, max_chunks=None):
         if type(overwrite) is not bool:
             raise ValueError('Expected boolean overwrite policy')
         if max_bytes is not None and (type(max_bytes) is not int or max_bytes < 0):
             raise ValueError('Invalid byte limit')
+        if max_chunks is not None and (type(max_chunks) is not int or max_chunks<1):
+            raise ValueError('Invalid chunk count budget')
         destination = self.path(name)
         destination.parent.mkdir(parents=True, exist_ok=True)
         fd, temporary = tempfile.mkstemp(prefix='.pyweb-upload-', dir=destination.parent)
         total = 0
         try:
             with os.fdopen(fd, 'wb') as stream:
-                for chunk in chunks:
+                for count,chunk in enumerate(chunks,1):
+                    if max_chunks is not None and count>max_chunks:raise ValueError('Storage chunk count exceeded')
                     if not isinstance(chunk, (bytes, bytearray, memoryview)):
                         raise TypeError('Expected byte chunks')
-                    chunk = bytes(chunk)
-                    total += len(chunk)
-                    if max_bytes is not None and total > max_bytes:
+                    size=chunk.nbytes if isinstance(chunk,memoryview) else len(chunk)
+                    if max_bytes is not None and total+size>max_bytes:
                         raise ValueError('Storage byte limit exceeded')
+                    chunk=bytes(chunk)
+                    total+=len(chunk)
+                    if max_bytes is not None and total>max_bytes:raise ValueError('Storage byte limit exceeded')
                     stream.write(chunk)
                 stream.flush()
                 os.fsync(stream.fileno())
