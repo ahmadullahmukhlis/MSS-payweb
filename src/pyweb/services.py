@@ -1420,6 +1420,14 @@ class Gate:
         self.define(ability,lambda user,*args:self.allows_any(names,user,*args))
         return self
 
+    def define_none_of(self, ability, abilities):
+        """Define a new policy granting only when no selected policy grants."""
+        names = self.require_defined(abilities)
+        if ability in names or self.defined(ability):
+            raise ValueError("Composite ability must be new")
+        self.define(ability, lambda user, *args: self.allows_none(names, user, *args))
+        return self
+
     def define_alias(self,ability,target):
         self.require_defined([target])
         if ability==target or self.defined(ability):
