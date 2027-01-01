@@ -108,6 +108,34 @@ class RedisBroadcast:
         if type(subscribers) is not int or subscribers<0:raise RuntimeError('Invalid Redis subscriber count')
         return {'id':event['id'],'subscribers':subscribers}
 
+    def publish_many(self,messages,*,max_bytes=1048576):
+        """Publish a prevalidated channel mapping; delivery is not group-atomic."""
+        from collections.abc import Mapping
+        from .json_serialization import strict_loads
+        if self._closed:raise RuntimeError('Redis broadcast closed')
+        if not isinstance(messages,Mapping) or not 1<=len(messages)<=100:
+            raise ValueError("Invalid broadcast selection")
+        if type(max_bytes) is not int or not 1<=max_bytes<=100*MAX_BYTES:
+            raise ValueError("Invalid broadcast byte budget")
+        prepared=[]
+        total=0
+        for channel,payload in messages.items():
+            key=self.key(channel)
+            event={'id':secrets.token_hex(16),'payload':payload}
+            raw=json.dumps(event,ensure_ascii=False,allow_nan=False,separators=(',',':'))
+            size=len(raw.encode('utf-8'))
+            total+=size
+            if size>MAX_BYTES or total>max_bytes:raise ValueError("Broadcast payload budget exceeded")
+            strict_loads(raw,max_bytes=MAX_BYTES)
+            prepared.append((channel,key,event['id'],raw))
+        if len({channel for channel,_,_,_ in prepared})!=len(prepared):raise ValueError("Duplicate channel")
+        result={}
+        for channel,key,identity,raw in prepared:
+            subscribers=self.client.publish(key,raw)
+            if type(subscribers) is not int or subscribers<0:raise RuntimeError('Invalid Redis subscriber count')
+            result[channel]={'id':identity,'subscribers':subscribers}
+        return result
+
     @contextmanager
     def subscribe(self,channel,*,ready_timeout=5):
         if self._closed:raise RuntimeError('Redis broadcast closed')
