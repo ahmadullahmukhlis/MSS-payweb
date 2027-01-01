@@ -1490,6 +1490,32 @@ class Database:
             finally:
                 event.remove(session,"before_commit",prevent_commit)
 
+    def rollback_named_preview(self,callbacks):
+        """Run named steps against one rollback-only transaction."""
+        from collections.abc import Mapping
+        from inspect import iscoroutinefunction,isgeneratorfunction,isasyncgenfunction
+        from .orm_tools import sync_call
+        if not isinstance(callbacks,Mapping) or not 1<=len(callbacks)<=100:
+            raise ValueError("Invalid named callback selection")
+        entries=tuple(callbacks.items())
+        for name,callback in entries:
+            if not isinstance(name,str) or not name.strip() or len(name)>128 or any(ord(ch)<32 or ord(ch)==127 for ch in name) or not callable(callback):
+                raise ValueError("Invalid named callback")
+            for candidate in (callback,getattr(callback,"__call__",None)):
+                if any(check(candidate) for check in (iscoroutinefunction,isgeneratorfunction,isasyncgenfunction)):
+                    raise TypeError("Expected synchronous completed callback")
+        if len({name for name,_ in entries})!=len(entries):raise ValueError("Duplicate callback name")
+        def preview(session):
+            transaction=session.get_transaction()
+            results={}
+            for name,callback in entries:
+                results[name]=sync_call(callback,session)
+                if not transaction.is_active or session.get_transaction() is not transaction or session.in_nested_transaction():
+                    raise RuntimeError("Callback ended or changed its transaction")
+                session.flush()
+            return results
+        return self.rollback_preview(preview)
+
     def rollback_preview(self, callback):
         from .orm_tools import sync_call
         if not callable(callback):
