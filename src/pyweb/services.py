@@ -2009,6 +2009,16 @@ class Views:
         from jinja2 import StrictUndefined
         return self.env.overlay(undefined=StrictUndefined).get_template(name).render(**data)
 
+    def render_many_strict(self, names, **data):
+        """Render an ordered template selection using strict undefined handling."""
+        from jinja2 import StrictUndefined
+        if not isinstance(names, (list, tuple)) or len(names) > 32 or any(
+                not isinstance(name, str) or not name.strip() for name in names) or len(set(names)) != len(names):
+            raise ValueError("Invalid view selection")
+        environment = self.env.overlay(undefined=StrictUndefined)
+        templates = [(name, environment.get_template(name)) for name in names]
+        return {name: template.render(**data) for name, template in templates}
+
     def render_bounded(self,name,/,*,max_bytes=1048576,**data):
         if type(max_bytes) is not int or not 1<=max_bytes<=16777216: raise ValueError('Invalid output budget')
         parts=[];size=0
