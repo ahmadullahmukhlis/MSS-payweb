@@ -310,7 +310,7 @@ async def async_index_rows(session,statement,identity,*,limit=1000):
     return result
 
 
-async def async_transaction_named(factory,callbacks):
+async def async_transaction_named(factory,callbacks,*,seconds=None):
     """Execute a named callback batch under one owned transaction."""
     from collections.abc import Mapping
     if not isinstance(callbacks,Mapping) or not 1<=len(callbacks)<=100:
@@ -322,11 +322,14 @@ async def async_transaction_named(factory,callbacks):
         raise ValueError("Invalid named callback")
     names=tuple(name for name,_ in entries)
     if len(set(names))!=len(names):raise ValueError("Duplicate callback name")
-    results=await async_transaction_batch(factory,tuple(callback for _,callback in entries))
+    results=await async_transaction_batch(factory,tuple(callback for _,callback in entries),seconds=seconds)
     return dict(zip(names,results,strict=True))
 
 
-async def async_transaction_batch(factory,callbacks):
+async def async_transaction_batch(factory,callbacks,*,seconds=None):
+    import asyncio,math
+    if seconds is not None and (type(seconds) not in (int,float) or not 0<seconds<=3600 or not math.isfinite(seconds)):
+        raise ValueError("Invalid transaction timeout")
     if not isinstance(callbacks,(tuple,list)) or not 1<=len(callbacks)<=100 or any(
             not callable(cb) for cb in callbacks):raise ValueError("Invalid callback selection")
     callbacks=tuple(callbacks)
@@ -343,12 +346,17 @@ async def async_transaction_batch(factory,callbacks):
         event.listen(session.sync_session,"before_commit",prevent_commit)
         try:
             result=[]
-            for callback in callbacks:
-                result.append(await async_call(callback,session))
-                if transaction is None or not transaction.is_active or session.get_transaction() is not transaction:
-                    raise RuntimeError("Callback ended its transaction")
-                if session.in_nested_transaction():
-                    raise RuntimeError("Callback left a nested transaction open")
+            timer=asyncio.timeout(seconds)
+            async with timer:
+                for callback in callbacks:
+                    result.append(await async_call(callback,session))
+                    if transaction is None or not transaction.is_active or session.get_transaction() is not transaction:
+                        raise RuntimeError("Callback ended its transaction")
+                    if session.in_nested_transaction():
+                        raise RuntimeError("Callback left a nested transaction open")
+                    await session.flush()
+                    if timer.expired():raise TimeoutError("Transaction deadline exceeded")
+            if timer.expired():raise TimeoutError("Transaction deadline exceeded")
             return tuple(result)
         finally:
             event.remove(session.sync_session,"before_commit",prevent_commit)
