@@ -322,9 +322,17 @@ class Storage:
         names=self._selected_names_for_stats(names)
         return {name:self.metadata(name) for name in names}
 
-    def checksum_many(self,names):
+    def checksum_many(self,names,*,max_bytes=None):
+        """Hash selected files in order with an optional combined read budget."""
+        if max_bytes is not None and (type(max_bytes) is not int or max_bytes < 0):
+            raise ValueError("Invalid byte limit")
         names=self._selected_names_for_stats(names)
-        return {name:self.checksum(name) for name in names}
+        if max_bytes is None:
+            return {name:self.checksum(name) for name in names}
+        if not names:
+            return {}
+        manifest=self.digest_manifest(names,max_bytes=max_bytes)
+        return {name:manifest[name]["sha256"] for name in names}
 
     def get_many(self,names,*,max_bytes):
         if type(max_bytes) is not int or not 0<=max_bytes<=64*1024*1024:raise ValueError("Invalid total byte budget")
