@@ -278,17 +278,21 @@ class Storage:
         try:return self.put_stream(destination,stream,max_bytes=max_bytes,overwrite=overwrite)
         finally:stream.close()
 
-    def put_verified(self,name,chunks,expected,*,max_bytes,overwrite=False,expected_size=None):
+    def put_verified(self,name,chunks,expected,*,max_bytes,overwrite=False,expected_size=None,max_chunks=None):
         import hashlib,hmac,re
         if not isinstance(expected,str) or not re.fullmatch(r"[A-Fa-f0-9]{64}",expected):raise ValueError("Invalid SHA-256")
         if type(max_bytes) is not int or max_bytes<0:raise ValueError("Invalid byte limit")
         if expected_size is not None and (type(expected_size) is not int or not 0<=expected_size<=max_bytes):
             raise ValueError("Invalid expected size")
+        if max_chunks is not None and (type(max_chunks) is not int or max_chunks<1):raise ValueError('Invalid chunk count budget')
         digest=hashlib.sha256()
         def verified():
             size=0
             for chunk in chunks:
                 if not isinstance(chunk,(bytes,bytearray,memoryview)):raise TypeError("Expected byte chunks")
+                length=chunk.nbytes if isinstance(chunk,memoryview) else len(chunk)
+                if size+length>max_bytes:raise ValueError('Storage byte limit exceeded')
+                if expected_size is not None and size+length>expected_size:raise ValueError('Storage size mismatch')
                 chunk=bytes(chunk)
                 size+=len(chunk)
                 if expected_size is not None and size>expected_size:raise ValueError("Storage size mismatch")
@@ -297,7 +301,7 @@ class Storage:
             if expected_size is not None and size!=expected_size:raise ValueError("Storage size mismatch")
             if not hmac.compare_digest(digest.hexdigest(),expected.lower()):raise ValueError("Storage checksum mismatch")
         stream=verified()
-        try:return self.put_stream(name,stream,max_bytes=max_bytes,overwrite=overwrite)
+        try:return self.put_stream(name,stream,max_bytes=max_bytes,overwrite=overwrite,max_chunks=max_chunks)
         finally:stream.close()
 
     def _selected_paths(self,names):
