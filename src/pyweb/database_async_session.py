@@ -310,12 +310,16 @@ async def async_index_rows(session,statement,identity,*,limit=1000):
     return result
 
 
-async def async_execute_named_transaction(factory,operations,*,seconds=None):
+async def async_execute_named_transaction(factory,operations,*,seconds=None,expected_counts=None):
     """Execute named SQLAlchemy statement/parameter pairs atomically."""
     from collections.abc import Mapping
     from sqlalchemy.sql import Executable
     if not isinstance(operations,Mapping) or not 1<=len(operations)<=100:
         raise ValueError("Invalid named transaction operations")
+    if expected_counts is None:expected_counts={}
+    if not isinstance(expected_counts,Mapping) or any(name not in operations or type(count) is not int or count<0 for name,count in expected_counts.items()):
+        raise ValueError("Invalid expected row counts")
+    expected_counts=dict(expected_counts)
     entries=tuple(operations.items())
     prepared={}
     for name,item in entries:
@@ -325,10 +329,13 @@ async def async_execute_named_transaction(factory,operations,*,seconds=None):
             raise ValueError("Invalid transaction operation")
         if name in prepared:raise ValueError("Duplicate operation name")
         statement,parameters=item[0],dict(item[1])
-        async def execute(session,statement=statement,parameters=parameters):
+        expected=expected_counts.get(name)
+        async def execute(session,statement=statement,parameters=parameters,expected=expected):
             result=await session.execute(statement,parameters)
-            try:return result.rowcount
+            try:count=result.rowcount
             finally:result.close()
+            if expected is not None and count!=expected:raise ValueError("Unexpected row count")
+            return count
         prepared[name]=execute
     return await async_transaction_named(factory,prepared,seconds=seconds)
 
