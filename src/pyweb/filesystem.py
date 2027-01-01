@@ -614,7 +614,10 @@ class Storage:
         if not isinstance(value,str): raise TypeError('Expected line')
         return self.find_line(name,lambda line:line==value,**options) is not None
 
-    def matching_lines(self,name,predicate,*,limit=1000,max_line_bytes=65536,max_lines=100000):
+    def matching_lines(self,name,predicate,*,limit=1000,max_line_bytes=65536,max_lines=100000,max_bytes=None):
+        if max_bytes is not None and (type(max_bytes) is not int or max_bytes < 0):
+            raise ValueError("Invalid byte budget")
+        total = 0
         from .orm_tools import sync_call
         if not callable(predicate) or type(limit) is not int or not 1<=limit<=1000 or type(max_lines) is not int or not 1<=max_lines<=100000: raise ValueError('Invalid search policy')
         result=[]
@@ -623,6 +626,10 @@ class Storage:
             for i,line in enumerate(lines):
                 if i>=max_lines: raise ValueError('Line budget exceeded')
                 if sync_call(predicate,line) is True:
+                    if max_bytes is not None:
+                        total += len(line.encode("utf-8"))
+                        if total > max_bytes:
+                            raise ValueError("Matching line byte budget exceeded")
                     result.append((i,line))
                     if len(result)>=limit: break
             return tuple(result)
