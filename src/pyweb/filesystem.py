@@ -367,15 +367,22 @@ class Storage:
     def delete(self, name):
         self.path(name).unlink(missing_ok=True)
 
-    def put_lines(self,name,lines,*,max_bytes=1048576,overwrite=True):
+    def put_lines(self,name,lines,*,max_bytes=1048576,overwrite=True,max_lines=None,max_line_bytes=None):
+        if max_lines is not None and (type(max_lines) is not int or max_lines<1):raise ValueError("Invalid line count budget")
+        if max_line_bytes is not None and (type(max_line_bytes) is not int or max_line_bytes<1):raise ValueError("Invalid line budget")
         if isinstance(lines,(str,bytes,bytearray,dict)):raise ValueError("Expected line iterable")
         try:lines=iter(lines)
         except TypeError:raise ValueError("Expected line iterable") from None
         def chunks():
-            for line in lines:
+            for count,line in enumerate(lines,1):
+                if max_lines is not None and count>max_lines:raise ValueError("Too many lines")
                 if not isinstance(line,str) or '\n' in line or '\r' in line: raise ValueError('Expected one text line')
-                yield (line+'\n').encode('utf-8')
-        return self.put_stream(name,chunks(),max_bytes=max_bytes,overwrite=overwrite)
+                raw=(line+'\n').encode('utf-8')
+                if max_line_bytes is not None and len(raw)>max_line_bytes:raise ValueError("Storage line exceeds budget")
+                yield raw
+        stream=chunks()
+        try:return self.put_stream(name,stream,max_bytes=max_bytes,overwrite=overwrite)
+        finally:stream.close()
 
     def get_lines(self,name,*,max_bytes=1048576):
         text = self.get_text(name,max_bytes=max_bytes)
