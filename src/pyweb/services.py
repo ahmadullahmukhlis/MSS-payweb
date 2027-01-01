@@ -1432,6 +1432,17 @@ class Gate:
             raise HTTPException(403,"Forbidden")
         return True
 
+    def authorize_resources(self, ability, user, resources):
+        """Authorize an entire bounded resource selection before returning it."""
+        if not isinstance(ability, str) or not ability.strip():
+            raise ValueError("Invalid ability")
+        if not isinstance(resources, (list, tuple)) or not 1 <= len(resources) <= 100:
+            raise ValueError("Invalid resource selection")
+        snapshot = tuple(resources)
+        if not all(self.decisions_for_resources(ability, user, snapshot)):
+            raise HTTPException(403, "Forbidden")
+        return snapshot
+
     def execute_authorized(self,ability,user,callback,*args):
         from .orm_tools import sync_call
         if not callable(callback):
