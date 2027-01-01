@@ -1623,6 +1623,25 @@ class RateLimiter:
             return {"active_keys":active,"available_keys":max(0,self.max_keys-active),"recorded_attempts":sum(counts),"saturated_keys":sum(c>=self.limit for c in counts if c)}
 
 
+    def inspect_keys(self, keys):
+        """Return live attempt counts and remaining permits without mutating history."""
+        if not isinstance(keys, (list, tuple)) or len(keys) > 500:
+            raise ValueError("Invalid key selection")
+        keys = tuple(keys)
+        if any(not isinstance(key, str) or not key for key in keys) or len(set(keys)) != len(keys):
+            raise ValueError("Invalid key selection")
+        with self.lock:
+            cutoff = time.monotonic() - self.seconds
+            active = {key for key, queue in self.hits.items() if queue and queue[-1] > cutoff}
+            result = {}
+            for key in keys:
+                attempts = sum(t > cutoff for t in self.hits.get(key, ()))
+                remaining = max(0, self.limit - attempts)
+                if key not in active and len(active) >= self.max_keys:
+                    remaining = 0
+                result[key] = {"attempts": attempts, "remaining": remaining}
+            return result
+
     def preview_permits(self, permits):
         """Report whether an atomic permit batch would fit at the current instant."""
         if not isinstance(permits, dict) or not 1 <= len(permits) <= 500 or any(
