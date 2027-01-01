@@ -170,6 +170,7 @@ class Cache:
         with self._lock:
             if self.has(key):return self._data[key][0]
             if key in self._loading:raise RuntimeError("Recursive cache loader")
+            prior=self._data.get(key)
             self._loading.add(key)
             try:value=callback()
             finally:self._loading.discard(key)
@@ -181,6 +182,7 @@ class Cache:
                 raise TypeError("Expected completed cache loader")
             if isasyncgen(value):
                 raise TypeError("Expected completed cache loader")
+            if self._data.get(key) is not prior:raise RuntimeError('Cache entry changed during load')
             self.put(key,value,ttl)
             return value
 
@@ -497,9 +499,11 @@ class Cache:
             if self.has(key):
                 return self._data[key][0]
             if key in self._loading:raise RuntimeError("Recursive cache loader")
+            prior=self._data.get(key)
             self._loading.add(key)
             try:value=sync_call(loader)
             finally:self._loading.discard(key)
+            if self._data.get(key) is not prior:raise RuntimeError('Cache entry changed during load')
             self.put_forever(key,value)
             return value
 
