@@ -322,16 +322,18 @@ class Storage:
         names=self._selected_names_for_stats(names)
         return {name:self.metadata(name) for name in names}
 
-    def checksum_many(self,names,*,max_bytes=None):
-        """Hash selected files in order with an optional combined read budget."""
+    def checksum_many(self,names,*,max_bytes=None,max_file_bytes=None):
+        """Hash selected files with optional combined and individual read budgets."""
         if max_bytes is not None and (type(max_bytes) is not int or max_bytes < 0):
             raise ValueError("Invalid byte limit")
+        if max_file_bytes is not None and (type(max_file_bytes) is not int or max_file_bytes < 0):
+            raise ValueError("Invalid per-file byte budget")
         names=self._selected_names_for_stats(names)
         if max_bytes is None:
-            return {name:self.checksum(name) for name in names}
+            return {name:self.checksum(name,max_bytes=max_file_bytes) for name in names}
         if not names:
             return {}
-        manifest=self.digest_manifest(names,max_bytes=max_bytes)
+        manifest=self.digest_manifest(names,max_bytes=max_bytes,max_file_bytes=max_file_bytes)
         return {name:manifest[name]["sha256"] for name in names}
 
     def get_many(self,names,*,max_bytes):
@@ -705,12 +707,14 @@ class Storage:
         try:return self.put_stream(destination,stream,max_bytes=max_bytes,overwrite=overwrite)
         finally:stream.close()
 
-    def file_manifest(self, names, *, maximum_bytes=10485760):
+    def file_manifest(self, names, *, maximum_bytes=10485760, max_file_bytes=None):
         if type(maximum_bytes) is not int or maximum_bytes < 0:
             raise ValueError("Invalid byte budget")
+        if max_file_bytes is not None and (type(max_file_bytes) is not int or max_file_bytes < 0):
+            raise ValueError("Invalid per-file byte budget")
         self._selected_paths(names)
         if not names:return {}
-        return self.digest_manifest(names,max_bytes=maximum_bytes)
+        return self.digest_manifest(names,max_bytes=maximum_bytes,max_file_bytes=max_file_bytes)
 
     def changes(self, **options):
         """Create an independent bounded local disk change observer."""
