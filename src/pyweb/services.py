@@ -1057,6 +1057,16 @@ class Gate:
         prepared=tuple((name,tuple(args)) for name,args in entries)
         return {name:self.allows(name,user,*args) for name,args in prepared}
 
+    def authorize_contextual_threshold(self,requests,user,*,minimum):
+        """Require at least a trusted caller-selected number of contextual grants."""
+        from collections.abc import Mapping
+        if not isinstance(requests,Mapping) or type(minimum) is not int or not 1<=minimum<=len(requests)<=100:
+            raise ValueError("Invalid authorization threshold")
+        decisions=self.contextual_decisions(requests,user)
+        if sum(decision is True for decision in decisions.values())<minimum:
+            raise HTTPException(403,"Forbidden")
+        return decisions
+
     def authorize_contextual(self,requests,user,*,mode="all"):
         """Require all or at least one contextual ability to be granted."""
         if mode not in ("all","any"):raise ValueError("Invalid authorization mode")
