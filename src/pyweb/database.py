@@ -722,6 +722,7 @@ class Query:
         if any(getattr(self.statement,key) is not None for key in ("_limit_clause","_offset_clause","_fetch_clause")):
             raise ValueError("Pagination requires an unwindowed query")
         keys=tuple(inspect(self.model).primary_key)
+        if per_page*len(keys)>500:raise ValueError("Identity parameter budget exceeded")
         scoped=self._select()
         statement=scoped.order_by(None).with_only_columns(*keys,maintain_column_froms=True).distinct().order_by(*keys)
         result=self.session.execute(statement.offset((page-1)*per_page).limit(per_page+1))
