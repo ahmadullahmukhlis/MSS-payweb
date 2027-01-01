@@ -730,6 +730,22 @@ class BroadcastBus:
             finally:result.close()
         return {c:rows.get(c,0) for c in channels}
 
+    def channel_metadata(self,channels):
+        """Return counts and replay boundaries without loading message payloads."""
+        if not isinstance(channels,(list,tuple)) or len(channels)>100 or any(
+            not isinstance(c,str) or not 1<=len(c)<=160 or any(ord(ch)<32 or ord(ch)==127 for ch in c)
+            for c in channels) or len(set(channels))!=len(channels):
+            raise ValueError("Invalid channel selection")
+        if not channels:return {}
+        with self.db.transaction() as session:
+            stmt=select(Broadcast.channel,func.count(),func.min(Broadcast.id),func.max(Broadcast.id)).where(
+                Broadcast.channel.in_(channels)).group_by(Broadcast.channel)
+            result=session.execute(stmt)
+            try:rows={channel:{"count":count,"earliest_id":first,"latest_id":last}
+                      for channel,count,first,last in result}
+            finally:result.close()
+        return {channel:rows.get(channel,{"count":0,"earliest_id":None,"latest_id":None}) for channel in channels}
+
     def prune_channel(self,channel,retention_seconds=86400):
         if not isinstance(channel,str) or not 1<=len(channel)<=160 or any(ord(ch)<32 or ord(ch)==127 for ch in channel) or type(retention_seconds) is not int or not 1<=retention_seconds<=31536000: raise ValueError('Invalid retention')
         with self.db.transaction() as s: return s.execute(delete(Broadcast).where(Broadcast.channel==channel,Broadcast.created<int(time.time())-retention_seconds)).rowcount
