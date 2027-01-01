@@ -717,11 +717,13 @@ class Storage:
         from .storage_polling_changes import StorageChanges
         return StorageChanges(self, **options)
 
-    def digest_manifest(self, names, *, max_bytes=10485760):
+    def digest_manifest(self, names, *, max_bytes=10485760, max_file_bytes=None):
         """Hash selected files incrementally under a combined read budget."""
         import hashlib
         if type(max_bytes) is not int or max_bytes < 0:
             raise ValueError("Invalid manifest budget")
+        if max_file_bytes is not None and (type(max_file_bytes) is not int or max_file_bytes < 0):
+            raise ValueError("Invalid per-file byte budget")
         if not isinstance(names, (list, tuple)) or not 1 <= len(names) <= 500:
             raise ValueError("Invalid file selection")
         paths = [self.path(name) for name in names]
@@ -733,7 +735,15 @@ class Storage:
             digest = hashlib.sha256()
             size = 0
             with self.open_read(name) as stream:
-                while chunk := stream.read(min(65536, max_bytes - total + 1)):
+                while True:
+                    allowance = min(65536, max_bytes - total + 1)
+                    if max_file_bytes is not None:
+                        allowance = min(allowance, max_file_bytes - size + 1)
+                    chunk = stream.read(allowance)
+                    if not chunk:
+                        break
+                    if max_file_bytes is not None and size + len(chunk) > max_file_bytes:
+                        raise ValueError("Manifest per-file byte budget exceeded")
                     total += len(chunk)
                     if total > max_bytes:
                         raise ValueError("Manifest byte budget exceeded")
@@ -742,7 +752,7 @@ class Storage:
             manifest[os.fspath(name)] = {"size": size, "sha256": digest.hexdigest()}
         return manifest
 
-    def verify_manifest(self, manifest, *, max_bytes=10485760):
+    def verify_manifest(self, manifest, *, max_bytes=10485760, max_file_bytes=None):
         """Verify expected file sizes and SHA-256 digests without reading entire files into memory."""
         import re
         import hmac
@@ -750,6 +760,8 @@ class Storage:
             raise ValueError("Invalid manifest")
         if type(max_bytes) is not int or max_bytes < 0:
             raise ValueError("Invalid byte budget")
+        if max_file_bytes is not None and (type(max_file_bytes) is not int or max_file_bytes < 0):
+            raise ValueError("Invalid per-file byte budget")
         for name, entry in manifest.items():
             if not isinstance(name, str) or not isinstance(entry, dict) or set(entry) != {"size", "sha256"} or (
                 type(entry["size"]) is not int or entry["size"] < 0 or not isinstance(entry["sha256"], str)
@@ -760,7 +772,7 @@ class Storage:
         if len(set(paths)) != len(paths):
             raise ValueError("Duplicate file path")
         present = [name for name in manifest if self.exists(name)]
-        actual = self.digest_manifest(present, max_bytes=max_bytes) if present else {}
+        actual = self.digest_manifest(present, max_bytes=max_bytes, max_file_bytes=max_file_bytes) if present else {}
         return {name: ("missing" if name not in actual else "verified"
                        if actual[name]["size"] == entry["size"] and hmac.compare_digest(
                            actual[name]["sha256"], entry["sha256"].lower()) else "modified")
