@@ -1077,6 +1077,15 @@ class Events:
     def listener_catalog(self):
         return {name:len(callbacks) for name,callbacks in self._listeners.items() if callbacks}
 
+    def selected_listener_counts(self, names):
+        """Return counts in selection order, including unregistered events."""
+        if not isinstance(names, (list, tuple)) or len(names) > 100:
+            raise ValueError("Invalid event selection")
+        names = tuple(names)
+        if any(not isinstance(name, str) or not name.strip() for name in names) or len(set(names)) != len(names):
+            raise ValueError("Invalid event selection")
+        return {name: len(self.listeners(name)) for name in names}
+
     def total_listener_count(self):
         return sum(map(len,self._listeners.values()))
 
