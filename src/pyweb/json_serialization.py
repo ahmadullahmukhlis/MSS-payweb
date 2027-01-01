@@ -112,14 +112,21 @@ def merge_patch(document,patch):
         else:result[key]=merge_patch(result.get(key),value)
     return result
 
-def strict_lines(text,*,max_records=1000,max_bytes=1048576):
+def strict_lines(text,*,max_records=1000,max_bytes=1048576,max_depth=64,max_nodes=None):
     if not isinstance(text,str) or type(max_records) is not int or max_records<1 or type(max_bytes) is not int or max_bytes<1 or len(text.encode("utf-8"))>max_bytes:
         raise ValueError("Invalid JSON lines budget")
+    if type(max_depth) is not int or not 1<=max_depth<=128:raise ValueError("Invalid JSON budget")
+    if max_nodes is not None and (type(max_nodes) is not int or max_nodes<1):raise ValueError("Invalid JSON node budget")
     result=[]
-    for line in text.split('\n'):
+    start=0
+    while start<len(text):
+        end=text.find('\n',start)
+        if end<0:end=len(text)
+        line=text[start:end]
+        start=end+1
         if not line.strip():continue
         if len(result)>=max_records:raise ValueError("Too many JSON records")
-        result.append(strict_loads(line,max_bytes=max_bytes))
+        result.append(strict_loads(line,max_bytes=max_bytes,max_depth=max_depth,max_nodes=max_nodes))
     return result
 
 def encoded_json_size(value):
