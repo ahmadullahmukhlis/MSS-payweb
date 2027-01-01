@@ -755,9 +755,15 @@ class RedisCache:
 
 class Events:
     def __init__(self): self._listeners=defaultdict(list)
+    @staticmethod
+    def _valid_listener(listener):
+        from inspect import iscoroutinefunction,isasyncgenfunction,isgeneratorfunction
+        return callable(listener) and not any(
+            check(candidate)
+            for candidate in (listener,getattr(listener,"__call__",None))
+            for check in (iscoroutinefunction,isasyncgenfunction,isgeneratorfunction))
     def listen(self,event,listener):
-        from inspect import iscoroutinefunction,isasyncgenfunction
-        if not isinstance(event,str) or not event.strip() or not callable(listener) or iscoroutinefunction(listener) or isasyncgenfunction(listener):
+        if not isinstance(event,str) or not event.strip() or not self._valid_listener(listener):
             raise ValueError("Expected event name and synchronous listener")
         self._listeners[event].append(listener)
     def forget(self,event,listener=None):
@@ -782,7 +788,7 @@ class Events:
     def listen_once(self,event,listener):
         from inspect import iscoroutinefunction,isasyncgenfunction
         from threading import Lock
-        if not callable(listener) or iscoroutinefunction(listener) or isasyncgenfunction(listener):raise ValueError("Expected synchronous listener")
+        if not self._valid_listener(listener):raise ValueError("Expected synchronous listener")
         lock=Lock()
         fired=False
         def wrapper(payload):
@@ -865,7 +871,7 @@ class Events:
 
     def listen_many(self, event, listeners):
         from inspect import iscoroutinefunction,isasyncgenfunction
-        if not isinstance(listeners, (tuple, list)) or not 1 <= len(listeners) <= 100 or any(not callable(fn) or iscoroutinefunction(fn) or isasyncgenfunction(fn) for fn in listeners):
+        if not isinstance(listeners, (tuple, list)) or not 1 <= len(listeners) <= 100 or any(not self._valid_listener(fn) for fn in listeners):
             raise ValueError("Invalid listener batch")
         for listener in listeners:
             self.listen(event, listener)
@@ -876,7 +882,7 @@ class Events:
         from inspect import iscoroutinefunction,isasyncgenfunction
         @contextmanager
         def registered():
-            if not callable(listener) or iscoroutinefunction(listener) or isasyncgenfunction(listener):
+            if not self._valid_listener(listener):
                 raise TypeError("Expected synchronous listener")
             def wrapper(payload):
                 from .orm_tools import sync_call
@@ -924,8 +930,8 @@ class Events:
 
     def listen_when(self, event, predicate, listener):
         from .orm_tools import sync_call
-        if not callable(predicate) or not callable(listener):
-            raise TypeError("Expected callbacks")
+        if not self._valid_listener(predicate) or not self._valid_listener(listener):
+            raise TypeError("Expected synchronous callbacks")
         def wrapped(payload):
             if sync_call(predicate, payload) is True:
                 return sync_call(listener, payload)
