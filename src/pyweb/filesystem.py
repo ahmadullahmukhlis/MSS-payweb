@@ -239,18 +239,27 @@ class Storage:
         try:return self.put_stream(destination,stream,max_bytes=max_bytes,overwrite=overwrite)
         finally:stream.close()
 
-    def put_verified(self,name,chunks,expected,*,max_bytes,overwrite=False):
+    def put_verified(self,name,chunks,expected,*,max_bytes,overwrite=False,expected_size=None):
         import hashlib,hmac,re
         if not isinstance(expected,str) or not re.fullmatch(r"[A-Fa-f0-9]{64}",expected):raise ValueError("Invalid SHA-256")
+        if type(max_bytes) is not int or max_bytes<0:raise ValueError("Invalid byte limit")
+        if expected_size is not None and (type(expected_size) is not int or not 0<=expected_size<=max_bytes):
+            raise ValueError("Invalid expected size")
         digest=hashlib.sha256()
         def verified():
+            size=0
             for chunk in chunks:
                 if not isinstance(chunk,(bytes,bytearray,memoryview)):raise TypeError("Expected byte chunks")
                 chunk=bytes(chunk)
+                size+=len(chunk)
+                if expected_size is not None and size>expected_size:raise ValueError("Storage size mismatch")
                 digest.update(chunk)
                 yield chunk
+            if expected_size is not None and size!=expected_size:raise ValueError("Storage size mismatch")
             if not hmac.compare_digest(digest.hexdigest(),expected.lower()):raise ValueError("Storage checksum mismatch")
-        return self.put_stream(name,verified(),max_bytes=max_bytes,overwrite=overwrite)
+        stream=verified()
+        try:return self.put_stream(name,stream,max_bytes=max_bytes,overwrite=overwrite)
+        finally:stream.close()
 
     def _selected_paths(self,names):
         if not isinstance(names,(list,tuple)) or len(names)>500 or any(not isinstance(name,str) for name in names):raise ValueError("Invalid file selection")
