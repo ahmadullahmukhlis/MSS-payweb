@@ -566,6 +566,24 @@ class Validator:
             normalized[target] = value
         return self.validate(normalized)
 
+    def validate_mapped_batch(self, rows, aliases, *, maximum=100):
+        """Validate a bounded iterable using a shared field alias mapping."""
+        from itertools import islice
+        if type(maximum) is not int or not 1 <= maximum <= 1000 or isinstance(rows, (str, bytes, Mapping)):
+            raise ValueError("Invalid batch")
+        if not isinstance(aliases, Mapping) or any(
+                not isinstance(key, str) or not key or not isinstance(target, str)
+                or target not in self.fields for key, target in aliases.items()):
+            raise ValueError("Invalid aliases")
+        aliases = dict(aliases)
+        try:
+            items = tuple(dict(row) if isinstance(row, Mapping) else row for row in islice(iter(rows), maximum+1))
+        except TypeError:
+            raise ValueError("Invalid batch") from None
+        if len(items) > maximum:
+            raise ValueError("Batch exceeds limit")
+        return [self.validate_mapped(row, aliases) for row in items]
+
     def rule_messages(self, field):
         if not self.has_field(field):
             raise KeyError(field)
