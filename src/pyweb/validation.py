@@ -435,12 +435,16 @@ class Validator:
             except ValidationError as exc:errors[key]=exc.errors
         return {"valid":valid,"errors":errors}
 
-    def validate_named_selection(self, rows, identifiers, *, maximum=100, aliases=None, defaults=None):
+    def validate_named_selection(self, rows, identifiers, *, maximum=100, aliases=None, defaults=None, minimum=0):
         """Require an exact named record selection and preserve requested order."""
         if type(maximum) is not int or not 1 <= maximum <= 1000:
             raise ValueError("Invalid named batch budget")
+        if type(minimum) is not int or not 0 <= minimum <= maximum:
+            raise ValueError("Invalid selection minimum")
         if not isinstance(identifiers, (list, tuple)) or len(identifiers) > maximum:
             raise ValueError("Invalid record selection")
+        if len(identifiers) < minimum:
+            raise ValueError("Selection below minimum size")
         identifiers = tuple(identifiers)
         if any(not isinstance(key, str) or not key.strip() or len(key) > 128
                or any(ord(ch) < 32 or ord(ch) == 127 for ch in key)
