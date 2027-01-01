@@ -283,6 +283,22 @@ async def async_index_rows(session,statement,identity,*,limit=1000):
     return result
 
 
+async def async_transaction_named(factory,callbacks):
+    """Execute a named callback batch under one owned transaction."""
+    from collections.abc import Mapping
+    if not isinstance(callbacks,Mapping) or not 1<=len(callbacks)<=100:
+        raise ValueError("Invalid named callback selection")
+    entries=tuple(callbacks.items())
+    if any(not isinstance(name,str) or not name.strip() or len(name)>128 or
+           any(ord(ch)<32 or ord(ch)==127 for ch in name) or not callable(callback)
+           for name,callback in entries):
+        raise ValueError("Invalid named callback")
+    names=tuple(name for name,_ in entries)
+    if len(set(names))!=len(names):raise ValueError("Duplicate callback name")
+    results=await async_transaction_batch(factory,tuple(callback for _,callback in entries))
+    return dict(zip(names,results,strict=True))
+
+
 async def async_transaction_batch(factory,callbacks):
     if not isinstance(callbacks,(tuple,list)) or not 1<=len(callbacks)<=100 or any(
             not callable(cb) for cb in callbacks):raise ValueError("Invalid callback selection")
