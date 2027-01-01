@@ -194,6 +194,18 @@ class RedisQueue:
                 raise TypeError("Expected synchronous completed job handler")
         self.handlers[name]=handler
 
+    def registered_names(self):
+        """Return the registered job names in registration order."""
+        return tuple(self.handlers)
+
+    def has_handler(self,name):
+        return _label(name) in self.handlers
+
+    def unregister(self,name):
+        """Remove a handler; callers must drain jobs that depend on it first."""
+        name=_label(name)
+        return self.handlers.pop(name,None) is not None
+
     def dispatch(self,name,payload=None,delay=0):
         _label(name)
         if name not in self.handlers:raise ValueError("Unknown job")
