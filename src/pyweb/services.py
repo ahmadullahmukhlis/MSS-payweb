@@ -253,16 +253,20 @@ class Cache:
     def compare_and_swap(self,key,expected,value):
         with self._lock:
             if not self.has(key): return False
-            current,expires=self._data[key]
+            entry=self._data[key]
+            current,expires=entry
             if type(current) is not type(expected) or current!=expected: return False
+            if self._data.get(key) is not entry:return False
             self._data[key]=(value,expires)
             return True
 
     def compare_and_delete(self,key,expected):
         with self._lock:
             if not self.has(key): return False
-            current=self._data[key][0]
+            entry=self._data[key]
+            current=entry[0]
             if type(current) is not type(expected) or current!=expected: return False
+            if self._data.get(key) is not entry:return False
             del self._data[key]
             return True
 
@@ -345,10 +349,13 @@ class Cache:
         if not isinstance(changes,dict) or len(changes)>500 or any(not isinstance(k,str) or not k or not isinstance(pair,(tuple,list)) or len(pair)!=2 for k,pair in changes.items()): raise ValueError('Invalid cache changes')
         with self._lock:
             now=time.monotonic()
+            changes={key:tuple(pair) for key,pair in changes.items()}
+            entries={key:self._data.get(key) for key in changes}
             for key,(expected,_) in changes.items():
-                entry=self._data.get(key)
+                entry=entries[key]
                 if entry is None or entry[1]<=now or type(entry[0]) is not type(expected) or entry[0]!=expected: return False
-            for key,(_,value) in changes.items(): self._data[key]=(value,self._data[key][1])
+            if any(self._data.get(key) is not entry for key,entry in entries.items()):return False
+            for key,(_,value) in changes.items(): self._data[key]=(value,entries[key][1])
             return True
 
     def rename(self,old,new,*,overwrite=False):
@@ -500,10 +507,13 @@ class Cache:
             raise ValueError("Invalid cache selection")
         with self._lock:
             now = time.monotonic()
+            expected=dict(expected)
+            entries={key:self._data.get(key) for key in expected}
             for key, value in expected.items():
-                entry = self._data.get(key)
+                entry = entries[key]
                 if entry is None or entry[1] <= now or type(entry[0]) is not type(value) or entry[0] != value:
                     return False
+            if any(self._data.get(key) is not entry for key,entry in entries.items()):return False
             for key in expected:
                 del self._data[key]
             return True
