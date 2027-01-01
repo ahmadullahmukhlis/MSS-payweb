@@ -340,8 +340,8 @@ async def async_index_rows(session,statement,identity,*,limit=1000):
     return result
 
 
-async def async_execute_named_transaction(factory,operations,*,seconds=None,expected_counts=None):
-    """Execute named SQLAlchemy statement/parameter pairs atomically."""
+def _prepare_named_sql_operations(operations,expected_counts):
+    """Preflight SQL operations and construct completed async callbacks."""
     from collections.abc import Mapping
     from sqlalchemy.sql import Executable
     if not isinstance(operations,Mapping) or not 1<=len(operations)<=100:
@@ -367,7 +367,19 @@ async def async_execute_named_transaction(factory,operations,*,seconds=None,expe
             if expected is not None and count!=expected:raise ValueError("Unexpected row count")
             return count
         prepared[name]=execute
+    return prepared
+
+
+async def async_execute_named_transaction(factory,operations,*,seconds=None,expected_counts=None):
+    """Execute named SQLAlchemy statement/parameter pairs atomically."""
+    prepared=_prepare_named_sql_operations(operations,expected_counts)
     return await async_transaction_named(factory,prepared,seconds=seconds)
+
+
+async def async_execute_named_savepoint(session,operations,*,seconds=None,expected_counts=None):
+    """Execute named SQL operations within a caller-owned transaction savepoint."""
+    prepared=_prepare_named_sql_operations(operations,expected_counts)
+    return await async_savepoint_named(session,prepared,seconds=seconds)
 
 
 async def async_transaction_named(factory,callbacks,*,seconds=None):
