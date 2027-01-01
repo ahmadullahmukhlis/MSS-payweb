@@ -235,6 +235,30 @@ class Cache:
                 else:self._data.pop(key,None)
             return count
 
+    def touch_many_for(self, lifetimes):
+        """Renew live entries with individual TTLs after validating the full batch."""
+        import math
+        if not isinstance(lifetimes, dict) or len(lifetimes) > 500:
+            raise ValueError("Invalid cache batch")
+        entries = tuple(lifetimes.items())
+        for key, ttl in entries:
+            if not isinstance(key, str) or not key:
+                raise ValueError("Invalid cache key")
+            if type(ttl) not in (int, float) or not 0 < ttl <= 31536000 or not math.isfinite(ttl):
+                raise ValueError("Invalid TTL")
+        with self._lock:
+            now = time.monotonic()
+            result = {}
+            for key, ttl in entries:
+                entry = self._data.get(key)
+                live = entry is not None and entry[1] > now
+                result[key] = live
+                if live:
+                    self._data[key] = (entry[0], now + ttl)
+                else:
+                    self._data.pop(key, None)
+            return result
+
     def active_keys(self,*,prefix=None,limit=500):
         from itertools import islice
         if type(limit) is not int or not 1<=limit<=10000 or (prefix is not None and not isinstance(prefix,str)): raise ValueError('Invalid key selection')
