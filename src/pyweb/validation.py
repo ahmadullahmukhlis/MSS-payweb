@@ -435,6 +435,35 @@ class Validator:
             except ValidationError as exc:errors[key]=exc.errors
         return {"valid":valid,"errors":errors}
 
+    def validate_named_selection(self, rows, identifiers, *, maximum=100, aliases=None, defaults=None):
+        """Require an exact named record selection and preserve requested order."""
+        if type(maximum) is not int or not 1 <= maximum <= 1000:
+            raise ValueError("Invalid named batch budget")
+        if not isinstance(identifiers, (list, tuple)) or len(identifiers) > maximum:
+            raise ValueError("Invalid record selection")
+        identifiers = tuple(identifiers)
+        if any(not isinstance(key, str) or not key.strip() or len(key) > 128
+               or any(ord(ch) < 32 or ord(ch) == 127 for ch in key)
+               for key in identifiers):
+            raise ValueError("Invalid record identifier")
+        if len(set(identifiers)) != len(identifiers):
+            raise ValueError("Duplicate record identifier")
+        if not isinstance(rows, Mapping) or len(rows) > maximum:
+            raise ValueError("Invalid named batch")
+        from .json_serialization import pointer_join
+        rows = dict(rows)
+        errors = {pointer_join(key): ["Field is required."] for key in identifiers if key not in rows}
+        expected = set(identifiers)
+        for key in rows:
+            if not isinstance(key, str) or not key.strip() or len(key) > 128 or any(ord(ch) < 32 or ord(ch) == 127 for ch in key):
+                raise ValueError("Invalid record identifier")
+            if key not in expected:
+                errors[pointer_join(key)] = ["Unexpected record."]
+        if errors:
+            raise ValidationError(errors)
+        return self.validate_named_batch({key: rows[key] for key in identifiers},
+                                         maximum=maximum, aliases=aliases, defaults=defaults)
+
     def validate_named_batch(self,rows,*,maximum=100,aliases=None,defaults=None):
         """Validate all named records, reporting failures with JSON Pointer paths."""
         from .json_serialization import pointer_join
