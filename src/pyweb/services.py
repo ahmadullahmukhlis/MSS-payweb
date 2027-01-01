@@ -1990,6 +1990,20 @@ class Views:
             if self.exists(name): return self.render(name,**data)
         raise TemplateNotFound(names[-1])
 
+    def render_first_text(self, names, **data):
+        """Render the first available template, preserving rendering failures."""
+        from jinja2 import TemplateNotFound
+        if not isinstance(names, (list, tuple)) or not 1 <= len(names) <= 32 or any(
+                not isinstance(name, str) or not name.strip() for name in names):
+            raise ValueError("Invalid view selection")
+        for name in names:
+            try:
+                template = self.env.get_template(name)
+            except TemplateNotFound:
+                continue
+            return template.render(**data)
+        raise TemplateNotFound(names[-1])
+
     def templates(self,*,extension=None):
         return tuple(sorted(name for name in self.env.list_templates() if extension is None or name.endswith(extension)))
 
