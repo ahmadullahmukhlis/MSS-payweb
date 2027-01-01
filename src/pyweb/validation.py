@@ -477,13 +477,15 @@ class Validator:
             raise ValidationError(errors)
         return report["valid"]
 
-    def validate_named_at(self,payload,key,*,maximum=100,aliases=None,defaults=None,identifiers=None):
+    def validate_named_at(self,payload,key,*,maximum=100,aliases=None,defaults=None,identifiers=None,minimum=0):
         """Validate a nested named record mapping using JSON Pointer error paths."""
         from .json_serialization import pointer_join
         if not isinstance(key,str) or not key or len(key)>128 or any(ord(ch)<32 or ord(ch)==127 for ch in key):
             raise ValueError("Invalid object field name")
         if type(maximum) is not int or not 1<=maximum<=1000:
             raise ValueError("Invalid named batch budget")
+        if type(minimum) is not int or not 0 <= minimum <= maximum:
+            raise ValueError("Invalid named batch minimum")
         prefix=pointer_join(key)
         if not isinstance(payload,Mapping):
             raise ValidationError(self._format_errors({"_payload":["Must be an object."]}))
@@ -494,6 +496,8 @@ class Validator:
             raise ValidationError({prefix:["Must be an object."]})
         if len(rows)>maximum:
             raise ValidationError({prefix:["Object exceeds limit."]})
+        if len(rows)<minimum:
+            raise ValidationError({prefix:["Object below minimum size."]})
         try:
             if identifiers is not None:
                 return self.validate_named_selection(rows,identifiers,maximum=maximum,
