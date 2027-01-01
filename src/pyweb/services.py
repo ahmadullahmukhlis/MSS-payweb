@@ -986,7 +986,7 @@ class Gate:
         self._rules[ability]=callback
     def allows(self,ability,user,*args):
         if ability not in self._rules:return False
-        from inspect import isawaitable,iscoroutine
+        from inspect import isawaitable,iscoroutine,isgenerator,isasyncgen
         active=self._evaluating.get()
         if ability in active:
             raise RuntimeError("Cyclic gate evaluation")
@@ -996,6 +996,10 @@ class Gate:
             if isawaitable(decision):
                 if iscoroutine(decision):decision.close()
                 raise TypeError("Gate callbacks must be synchronous")
+            if isgenerator(decision):
+                decision.close()
+                raise TypeError("Gate callbacks must return completed results")
+            if isasyncgen(decision):raise TypeError("Gate callbacks must return completed results")
             return decision is True
         finally:
             self._evaluating.reset(token)
