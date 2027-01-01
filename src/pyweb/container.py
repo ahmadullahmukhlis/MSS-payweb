@@ -253,18 +253,21 @@ class Container:
             try:unique=len(set(keys))
             except TypeError:raise ValueError("Invalid dependency selection") from None
             if unique!=len(keys):raise ValueError("Duplicate dependency keys")
-            stack=self._resolving.get()
-            scope=self._active_scope()
-            for key in keys:
-                if not self.bound(key):raise KeyError(key)
-                if key in self._instances:continue
-                if any(active==key for active,_ in stack):
-                    raise RuntimeError(f'Circular dependency: {key!r}')
-                if self._bindings[key][1]=='scoped':
-                    if any(kind=='singleton' for _,kind in stack):
-                        raise RuntimeError('Singleton cannot capture a scoped dependency')
-                    if scope is None:raise RuntimeError('Scoped dependency requires an active scope')
+            self._preflight_resolution(keys)
             return {key:self.resolve(key) for key in keys}
+
+    def _preflight_resolution(self,keys):
+        stack=self._resolving.get()
+        scope=self._active_scope()
+        for key in keys:
+            if not self.bound(key):raise KeyError(key)
+            if key in self._instances:continue
+            if any(active==key for active,_ in stack):
+                raise RuntimeError(f'Circular dependency: {key!r}')
+            if self._bindings[key][1]=='scoped':
+                if any(kind=='singleton' for _,kind in stack):
+                    raise RuntimeError('Singleton cannot capture a scoped dependency')
+                if scope is None:raise RuntimeError('Scoped dependency requires an active scope')
 
     def autowire(self, cls, *, singleton=False, scoped=False):
         """Register a class using explicitly registered constructor annotations."""
@@ -287,7 +290,9 @@ class Container:
                     pending.append((name,annotation))
                 elif param.default is Parameter.empty:
                     raise KeyError(f'No binding for {cls.__name__}.{name}')
-            for name,annotation in pending:kwargs[name]=container.resolve(annotation)
+            with container._lock:
+                container._preflight_resolution(annotation for _,annotation in pending)
+                for name,annotation in pending:kwargs[name]=container.resolve(annotation)
             return cls(**kwargs)
 
         self.bind(cls, factory, singleton=singleton, scoped=scoped)
@@ -351,7 +356,9 @@ class Container:
             if name in supplied: kwargs[name]=supplied[name]
             elif self.bound(hints.get(name,param.annotation)): pending.append((name,hints.get(name,param.annotation)))
             elif param.default is Parameter.empty: raise KeyError(name)
-        for name,key in pending:kwargs[name]=self.resolve(key)
+        with self._lock:
+            self._preflight_resolution(key for _,key in pending)
+            for name,key in pending:kwargs[name]=self.resolve(key)
         return kwargs
 
     def call(self,callback,*,arguments=None):
@@ -402,7 +409,9 @@ class Container:
             if name in supplied: kwargs[name]=supplied[name]
             elif self.bound(hints.get(name,param.annotation)): pending.append((name,hints.get(name,param.annotation)))
             elif param.default is Parameter.empty: raise KeyError(name)
-        for name,key in pending:kwargs[name]=self.resolve(key)
+        with self._lock:
+            self._preflight_resolution(key for _,key in pending)
+            for name,key in pending:kwargs[name]=self.resolve(key)
         return cls(**kwargs)
 
     def binding_count(self):
