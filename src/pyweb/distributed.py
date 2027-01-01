@@ -434,6 +434,23 @@ class Leases:
             found=set(s.scalars(select(Lease.key).where(Lease.expires>int(time.time()),or_(*filters))))
         return {k:k in found for k in owners}
 
+    def owned_remaining_many(self,owners):
+        """Return live owned lease TTLs or None for lost ownership."""
+        if not isinstance(owners,dict) or len(owners)>100 or any(
+            not isinstance(k,str) or not 1<=len(k)<=255 or not isinstance(o,str) or not 1<=len(o)<=64
+            for k,o in owners.items()):
+            raise ValueError("Invalid lease identities")
+        if not owners:return {}
+        from sqlalchemy import or_
+        owners=dict(owners)
+        with self.db.transaction() as session:
+            now=int(time.time())
+            filters=[(Lease.key==k)&(Lease.owner==o) for k,o in owners.items()]
+            result=session.execute(select(Lease.key,Lease.expires).where(Lease.expires>now,or_(*filters)))
+            try:rows=dict(result.all())
+            finally:result.close()
+        return {key:rows[key]-now if key in rows else None for key in owners}
+
     def require_owner(self,key,owner):
         if not self.owns(key,owner):
             raise PermissionError("Lease ownership lost")
