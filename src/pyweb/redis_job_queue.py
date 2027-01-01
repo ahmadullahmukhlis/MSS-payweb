@@ -242,6 +242,33 @@ class RedisQueue:
             raise RuntimeError("Job identity collision")
         return identity
 
+    def dispatch_many(self,jobs,*,max_bytes=1048576):
+        """Submit validated jobs individually; transport failures may partially publish."""
+        from .redis_queue_idempotent import _payload
+        if not isinstance(jobs,(list,tuple)) or not 1<=len(jobs)<=100:
+            raise ValueError("Invalid job selection")
+        if type(max_bytes) is not int or not 1<=max_bytes<=100*1048576:
+            raise ValueError("Invalid batch byte budget")
+        prepared=[]
+        total=0
+        for item in jobs:
+            if not isinstance(item,(list,tuple)) or len(item)!=3:
+                raise ValueError("Invalid job specification")
+            name,payload,delay=item
+            name=_label(name)
+            if name not in self.handlers:raise ValueError("Unknown job")
+            delay=_integer(delay,0,365*86400)*1000
+            raw=_payload(payload,self.max_bytes)
+            total+=len(raw.encode("utf-8"))
+            if total>max_bytes:raise ValueError("Job batch byte budget exceeded")
+            prepared.append((secrets.token_hex(16),name,raw,delay))
+        identities=[]
+        for identity,name,raw,delay in prepared:
+            if not self._mutation_result(self._run("dispatch",identity,name,raw,delay,self.max_attempts)):
+                raise RuntimeError("Job identity collision")
+            identities.append(identity)
+        return tuple(identities)
+
     def recover(self,*,limit=100):
         limit=_integer(limit,1,1000)
         result=self._run("recover","",limit)
