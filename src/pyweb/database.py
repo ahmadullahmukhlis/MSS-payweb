@@ -1447,12 +1447,14 @@ class Database:
 
     def execute_transaction(self, operations):
         from collections.abc import Mapping
-        if not isinstance(operations,(list,tuple)) or not 1<=len(operations)<=100 or any(not isinstance(item,(tuple,list)) or len(item)!=2 or not isinstance(item[1],Mapping) for item in operations):
+        from sqlalchemy.sql import Executable
+        if not isinstance(operations,(list,tuple)) or not 1<=len(operations)<=100 or any(not isinstance(item,(tuple,list)) or len(item)!=2 or not isinstance(item[0],Executable) or not isinstance(item[1],Mapping) for item in operations):
             raise ValueError("Invalid transaction operations")
+        prepared=tuple((stmt,dict(params)) for stmt,params in operations)
         with self.transaction() as session:
             counts=[]
-            for stmt,params in operations:
-                result=session.execute(stmt,dict(params))
+            for stmt,params in prepared:
+                result=session.execute(stmt,params)
                 try:counts.append(result.rowcount)
                 finally:result.close()
             return tuple(counts)
