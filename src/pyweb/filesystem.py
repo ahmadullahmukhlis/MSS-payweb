@@ -123,20 +123,20 @@ class Storage:
         with self.open_read(name) as stream:
             return stream.read()
 
-    def checksum(self,name):
-        """Compute a SHA-256 checksum without loading the whole file."""
+    def checksum(self,name,*,max_bytes=None):
+        """Compute a streamed SHA-256 checksum under an optional byte budget."""
         import hashlib
         result=hashlib.sha256()
-        with self.open_read(name) as stream:
-            for chunk in iter(lambda:stream.read(65536),b""):result.update(chunk)
+        for chunk in self.iter_chunks(name,max_bytes=max_bytes):
+            result.update(chunk)
         return result.hexdigest()
 
-    def matches_checksum(self,name,expected):
+    def matches_checksum(self,name,expected,*,max_bytes=None):
         """Verify a SHA-256 hex digest using streamed file hashing."""
         import hmac,re
         if not isinstance(expected,str) or not re.fullmatch(r"[A-Fa-f0-9]{64}",expected):
             raise ValueError("Invalid SHA-256 checksum")
-        return hmac.compare_digest(self.checksum(name),expected.lower())
+        return hmac.compare_digest(self.checksum(name,max_bytes=max_bytes),expected.lower())
 
     def get_bounded(self,name,*,max_bytes):
         if type(max_bytes) is not int or not 0<=max_bytes<=2**31-2:raise ValueError("Invalid byte budget")
