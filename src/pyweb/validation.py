@@ -174,6 +174,17 @@ class Validator:
             self.presence[field] = (present, conditions)
             self.fields[field] = (required, nullable, sometimes, tuple(_compile(s) for s in ordinary if s not in ('required', 'nullable', 'sometimes', 'present', 'bail', 'missing')))
 
+    @staticmethod
+    def _condition_matches(condition,data):
+        from inspect import isawaitable,iscoroutine,isgenerator
+        outcome=condition(data)
+        if isgenerator(outcome):outcome.close()
+        if isawaitable(outcome):
+            if iscoroutine(outcome):outcome.close()
+            raise TypeError("Validation callbacks must be synchronous")
+        if type(outcome) is not bool:raise TypeError("Validation callbacks must return bool")
+        return outcome
+
     def validate(self, data):
         if not isinstance(data, Mapping):
             raise ValidationError(self._format_errors({'_payload': ['Must be an object.']}))
@@ -181,11 +192,11 @@ class Validator:
         if self.reject_unknown and any(key not in self.fields for key in data):
             errors['_payload'] = ['Unknown fields are not allowed.']
         for field, (required, nullable, sometimes, rules) in self.fields.items():
-            if field in self.missing_fields or any(condition(data) for condition in self.conditional_missing[field]):
+            if field in self.missing_fields or any(self._condition_matches(condition,data) for condition in self.conditional_missing[field]):
                 if field in data:errors[field]=["Field must be missing."]
                 continue
             present, conditions = self.presence[field]
-            required = required or any(condition(data) for condition in conditions)
+            required = required or any(self._condition_matches(condition,data) for condition in conditions)
             if field not in data:
                 if required and not sometimes:
                     errors[field] = ['Field is required.']
