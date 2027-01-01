@@ -1448,6 +1448,23 @@ class Database:
                 finally:result.close()
             return tuple(counts)
 
+    def execute_named_transaction(self,operations):
+        """Execute named statement/parameter pairs in one transaction."""
+        from collections.abc import Mapping
+        if not isinstance(operations,Mapping) or not 1<=len(operations)<=100:
+            raise ValueError("Invalid named transaction operations")
+        entries=tuple(operations.items())
+        prepared=[]
+        for name,item in entries:
+            if not isinstance(name,str) or not name.strip() or len(name)>128 or any(ord(ch)<32 or ord(ch)==127 for ch in name):
+                raise ValueError("Invalid operation name")
+            if not isinstance(item,(tuple,list)) or len(item)!=2 or not isinstance(item[1],Mapping):
+                raise ValueError("Invalid transaction operation")
+            prepared.append((item[0],dict(item[1])))
+        names=tuple(name for name,_ in entries)
+        if len(set(names))!=len(names):raise ValueError("Duplicate operation name")
+        return dict(zip(names,self.execute_transaction(prepared),strict=True))
+
     def run_named_sequence(self,callbacks):
         """Execute named callbacks in one transaction and return ordered results."""
         from collections.abc import Mapping
