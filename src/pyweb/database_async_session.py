@@ -82,7 +82,15 @@ def _require_owned_savepoint(session,owned):
         raise RuntimeError("Callback ended or replaced its savepoint")
 
 
+def _preflight_savepoint_callback(callback):
+    if not callable(callback):raise TypeError("Callback required")
+    for candidate in (callback,getattr(callback,"__call__",None)):
+        if inspect.isgeneratorfunction(candidate) or inspect.isasyncgenfunction(candidate):
+            raise TypeError("Expected asynchronous completed callback")
+
+
 async def async_savepoint(session,callback):
+    _preflight_savepoint_callback(callback)
     async with async_savepoint_scope(session):
         owned=session.get_nested_transaction()
         result=await async_call(callback,session)
@@ -144,6 +152,7 @@ async def async_savepoint_timeout(session,callback,*,seconds=30):
     import asyncio,math
     if type(seconds) not in (int,float) or not 0<seconds<=3600 or not math.isfinite(seconds):
         raise ValueError("Invalid savepoint timeout")
+    _preflight_savepoint_callback(callback)
     async with async_savepoint_scope(session):
         owned=session.get_nested_transaction()
         timer=asyncio.timeout(seconds)
