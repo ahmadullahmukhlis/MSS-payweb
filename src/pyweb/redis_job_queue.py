@@ -221,6 +221,16 @@ class RedisQueue:
         name=_label(name)
         return self.handlers.pop(name,None) is not None
 
+    def unregister_many(self,names,*,require_all=False):
+        """Remove selected handlers; drain dependent jobs before calling."""
+        if not isinstance(names,(list,tuple)) or len(names)>1000 or type(require_all) is not bool:
+            raise ValueError("Invalid handler selection")
+        names=tuple(_label(name) for name in names)
+        if len(set(names))!=len(names):raise ValueError("Duplicate handler name")
+        if require_all and any(name not in self.handlers for name in names):
+            raise KeyError("Unknown handler")
+        return {name:self.unregister(name) for name in names}
+
     def dispatch(self,name,payload=None,delay=0):
         _label(name)
         if name not in self.handlers:raise ValueError("Unknown job")
