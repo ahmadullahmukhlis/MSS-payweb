@@ -45,10 +45,12 @@ class RedisSubscription:
     def __init__(self,pubsub,key):
         self._pubsub=pubsub
         self._key=key
+        self._closed=False
 
     @observed('redis','receive')
     def receive(self,timeout=1):
         """Return one event or None. Invalid or foreign frames are ignored."""
+        if self._closed:raise RuntimeError('Redis subscription closed')
         timeout=_timeout(timeout)
         message=self._pubsub.get_message(ignore_subscribe_messages=True,timeout=timeout)
         if not isinstance(message,dict) or message.get('type')!='message':
@@ -73,6 +75,7 @@ class RedisSubscription:
 
     def receive_many(self,*,limit=100,timeout=1):
         """Read up to limit events, stopping at the first absent or invalid frame."""
+        if self._closed:raise RuntimeError('Redis subscription closed')
         if type(limit) is not int or not 1<=limit<=100:
             raise ValueError("Invalid receive limit")
         timeout=_timeout(timeout)
@@ -157,6 +160,7 @@ class RedisBroadcast:
         key=self.key(channel)
         ready_timeout=_timeout(ready_timeout)
         pubsub=self.client.pubsub(ignore_subscribe_messages=False)
+        subscription=None
         try:
             pubsub.subscribe(key)
             deadline=time.monotonic()+ready_timeout
@@ -167,8 +171,10 @@ class RedisBroadcast:
                     break
                 if time.monotonic()>=deadline:
                     raise TimeoutError('Redis subscription acknowledgement timed out')
-            yield RedisSubscription(pubsub,key)
+            subscription=RedisSubscription(pubsub,key)
+            yield subscription
         finally:
+            if subscription is not None:subscription._closed=True
             pubsub.close()
 
     def close(self):
