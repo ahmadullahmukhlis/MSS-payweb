@@ -1811,6 +1811,12 @@ class Scheduler:
     def intervals(self,callback):
         return tuple(job[0] for job in self.jobs if job[1] is callback)
 
+    def deadlines(self, callback):
+        """Inspect next due times for registrations of the exact callback."""
+        if not callable(callback):
+            raise ValueError("Invalid callback")
+        return tuple(job[2] for job in self.jobs if job[1] is callback)
+
     def forget(self,callback):
         before=len(self.jobs)
         self.jobs[:]=[job for job in self.jobs if job[1] is not callback]
