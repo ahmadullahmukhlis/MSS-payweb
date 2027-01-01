@@ -376,14 +376,18 @@ class Validator:
         except ValidationError as exc:
             raise HTTPException(422, detail={'message': str(exc), 'errors': exc.errors}) from None
 
-    def validate_batch(self, rows, *, maximum=100):
+    def validate_batch(self, rows, *, maximum=100, minimum=0):
         from itertools import islice
+        if type(maximum) is not int or type(minimum) is not int or not 0 <= minimum <= maximum:
+            raise ValueError("Invalid batch minimum")
         if type(maximum) is not int or not 1 <= maximum <= 1000 or isinstance(rows, (str, bytes, Mapping)):
             raise ValueError("Invalid batch")
         try: items = tuple(dict(row) if isinstance(row,Mapping) else row for row in islice(iter(rows),maximum+1))
         except TypeError: raise ValueError("Invalid batch") from None
         if len(items) > maximum:
             raise ValueError("Batch exceeds limit")
+        if len(items) < minimum:
+            raise ValueError("Batch below minimum size")
         return [self.validate(row) for row in items]
 
     def batch_report(self, rows, *, maximum=100, minimum=0):
