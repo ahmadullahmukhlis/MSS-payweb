@@ -498,6 +498,32 @@ class Cache:
             for key,(_,value) in changes.items(): self._data[key]=(value,entries[key][1])
             return True
 
+    def compare_and_swap_many_for(self, changes):
+        """Replace matching live values atomically with optional individual TTLs."""
+        import math
+        if not isinstance(changes, dict) or len(changes) > 500:
+            raise ValueError("Invalid cache changes")
+        prepared = {}
+        for key, triple in changes.items():
+            if not isinstance(key, str) or not key or not isinstance(triple, (tuple, list)) or len(triple) != 3:
+                raise ValueError("Invalid cache changes")
+            expected, value, ttl = triple
+            if ttl is not None and (type(ttl) not in (int, float) or not 0 < ttl <= 31536000 or not math.isfinite(ttl)):
+                raise ValueError("Invalid TTL")
+            prepared[key] = (expected, value, ttl)
+        with self._lock:
+            now = time.monotonic()
+            entries = {key: self._data.get(key) for key in prepared}
+            for key, (expected, _, _) in prepared.items():
+                entry = entries[key]
+                if entry is None or entry[1] <= now or type(entry[0]) is not type(expected) or entry[0] != expected:
+                    return False
+            if any(self._data.get(key) is not entry for key, entry in entries.items()):
+                return False
+            self._data.update({key: (value, entries[key][1] if ttl is None else now + ttl)
+                               for key, (_, value, ttl) in prepared.items()})
+            return True
+
     def rename(self,old,new,*,overwrite=False):
         if not isinstance(old,str) or not isinstance(new,str) or not old or not new or type(overwrite) is not bool: raise ValueError('Invalid cache rename')
         with self._lock:
