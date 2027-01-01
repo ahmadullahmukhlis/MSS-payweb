@@ -559,6 +559,22 @@ class Validator:
             raise ValueError("Invalid validation defaults")
         return self.validate({**defaults, **data})
 
+    def validate_batch_with_defaults(self, rows, defaults, *, maximum=100):
+        """Apply validated shared defaults to a bounded record selection."""
+        from itertools import islice
+        if not isinstance(defaults, Mapping) or any(key not in self.fields for key in defaults):
+            raise ValueError("Invalid validation defaults")
+        if type(maximum) is not int or not 1 <= maximum <= 1000 or isinstance(rows, (str, bytes, Mapping)):
+            raise ValueError("Invalid batch")
+        defaults = dict(defaults)
+        try:
+            items = tuple(dict(row) if isinstance(row, Mapping) else row for row in islice(iter(rows), maximum+1))
+        except TypeError:
+            raise ValueError("Invalid batch") from None
+        if len(items) > maximum:
+            raise ValueError("Batch exceeds limit")
+        return [self.validate_with_defaults(row, defaults) for row in items]
+
     def validate_mapped(self, data, aliases):
         if not isinstance(data, Mapping) or not isinstance(aliases, Mapping) or any(not isinstance(k, str) or not k or not isinstance(v,str) or v not in self.fields for k, v in aliases.items()):
             raise ValueError("Invalid aliases")
