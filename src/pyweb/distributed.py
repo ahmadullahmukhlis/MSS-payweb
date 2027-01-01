@@ -439,13 +439,21 @@ class Leases:
             raise PermissionError("Lease ownership lost")
         return True
 
-    def remaining_many(self,keys):
+    def lease_snapshot(self,keys):
+        """Inspect lease states and remaining seconds without returning owner tokens."""
         if not isinstance(keys,(list,tuple)) or len(keys)>100 or any(not isinstance(k,str) or not 1<=len(k)<=255 for k in keys) or len(set(keys))!=len(keys):
             raise ValueError("Invalid lease selection")
+        if not keys:return {}
         with self.db.transaction() as s:
             now=int(time.time())
-            rows=dict(s.execute(select(Lease.key,Lease.expires).where(Lease.key.in_(keys))).all())
-        return {k:max(0,rows.get(k,now)-now) for k in keys}
+            result=s.execute(select(Lease.key,Lease.expires).where(Lease.key.in_(keys)))
+            try:rows=dict(result.all())
+            finally:result.close()
+        return {key:{"state":"missing" if key not in rows else "held" if rows[key]>now else "expired",
+                     "remaining":max(0,rows.get(key,now)-now)} for key in keys}
+
+    def remaining_many(self,keys):
+        return {key:row["remaining"] for key,row in self.lease_snapshot(keys).items()}
 
     def free_keys(self,keys):
         return tuple(k for k,locked in self.locked_many(keys).items() if not locked)
