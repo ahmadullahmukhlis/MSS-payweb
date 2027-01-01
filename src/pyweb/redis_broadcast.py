@@ -113,20 +113,21 @@ class RedisBroadcast:
         return f'pyweb:broadcast:{len(self.namespace)}:{self.namespace}:{_name(channel)}'
 
     @observed('redis','publish')
-    def publish(self,channel,payload):
+    def publish(self,channel,payload,*,max_nodes=None):
         if self._closed:raise RuntimeError('Redis broadcast closed')
+        if max_nodes is not None and (type(max_nodes) is not int or max_nodes<1):raise ValueError('Invalid JSON node budget')
         key=self.key(channel)
         event={'id':secrets.token_hex(16),'payload':payload}
         raw=json.dumps(event,ensure_ascii=False,allow_nan=False,separators=(',',':'))
         if len(raw.encode('utf-8'))>MAX_BYTES:
             raise ValueError('Broadcast payload too large')
         from .json_serialization import strict_loads
-        strict_loads(raw,max_bytes=MAX_BYTES)
+        strict_loads(raw,max_bytes=MAX_BYTES,max_nodes=max_nodes)
         subscribers=self.client.publish(key,raw)
         if type(subscribers) is not int or subscribers<0:raise RuntimeError('Invalid Redis subscriber count')
         return {'id':event['id'],'subscribers':subscribers}
 
-    def publish_many(self,messages,*,max_bytes=1048576):
+    def publish_many(self,messages,*,max_bytes=1048576,max_nodes=None):
         """Publish a prevalidated channel mapping; delivery is not group-atomic."""
         from collections.abc import Mapping
         from .json_serialization import strict_loads
@@ -135,6 +136,7 @@ class RedisBroadcast:
             raise ValueError("Invalid broadcast selection")
         if type(max_bytes) is not int or not 1<=max_bytes<=100*MAX_BYTES:
             raise ValueError("Invalid broadcast byte budget")
+        if max_nodes is not None and (type(max_nodes) is not int or max_nodes<1):raise ValueError('Invalid JSON node budget')
         prepared=[]
         total=0
         for channel,payload in messages.items():
@@ -144,7 +146,7 @@ class RedisBroadcast:
             size=len(raw.encode('utf-8'))
             total+=size
             if size>MAX_BYTES or total>max_bytes:raise ValueError("Broadcast payload budget exceeded")
-            strict_loads(raw,max_bytes=MAX_BYTES)
+            strict_loads(raw,max_bytes=MAX_BYTES,max_nodes=max_nodes)
             prepared.append((channel,key,event['id'],raw))
         if len({channel for channel,_,_,_ in prepared})!=len(prepared):raise ValueError("Duplicate channel")
         result={}
