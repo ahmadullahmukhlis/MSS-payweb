@@ -1407,11 +1407,15 @@ class Gate:
     def decisions_for_resources(self,ability,user,resources):
         if not isinstance(resources,(tuple,list)) or len(resources)>100:
             raise ValueError("Invalid resources")
-        return tuple(self.allows(ability,user,resource) for resource in resources)
+        snapshot=tuple(resources)
+        return tuple(self.allows(ability,user,resource) for resource in snapshot)
 
     def filter_authorized(self,ability,user,resources):
-        decisions=self.decisions_for_resources(ability,user,resources)
-        return tuple(resource for resource,allowed in zip(resources,decisions) if allowed)
+        if not isinstance(resources,(tuple,list)) or len(resources)>100:
+            raise ValueError("Invalid resources")
+        snapshot=tuple(resources)
+        decisions=self.decisions_for_resources(ability,user,snapshot)
+        return tuple(resource for resource,allowed in zip(snapshot,decisions) if allowed)
 
     def forget_many(self,abilities):
         if not isinstance(abilities,(tuple,list)) or len(abilities)>100 or any(not isinstance(a,str) or not a for a in abilities) or len(set(abilities))!=len(abilities):
