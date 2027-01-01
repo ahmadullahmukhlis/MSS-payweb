@@ -674,8 +674,13 @@ class Storage:
             raise ValueError("Invalid search bytes")
         return self.get_bounded(name, max_bytes=max_bytes).find(needle)
 
-    def copy_slice(self, source, destination, offset, length, *, overwrite=False):
+    def copy_slice(self, source, destination, offset, length, *, overwrite=False, exact=False):
+        """Publish a bounded slice, optionally requiring all requested bytes."""
+        if type(exact) is not bool:
+            raise ValueError("Invalid exact length option")
         data = self.read_range(source, offset, length)
+        if exact and len(data) != length:
+            raise ValueError("Source slice is shorter than requested")
         return self.put_stream(destination, (data,), max_bytes=length, overwrite=overwrite)
 
     def concatenate_files(self, names, destination, *, max_bytes, overwrite=False, max_source_bytes=None, separator=b""):
