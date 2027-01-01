@@ -145,13 +145,18 @@ class Storage:
         if len(data)>max_bytes:raise ValueError("Storage byte limit exceeded")
         return data
 
-    def read_range(self,name,offset,length):
-        """Read at most length bytes from an explicit nonnegative offset."""
+    def read_range(self,name,offset,length,*,exact=False):
+        """Read a bounded range, optionally requiring every requested byte."""
+        if type(exact) is not bool:
+            raise ValueError("Invalid exact length option")
         if type(offset) is not int or not 0<=offset<2**63 or type(length) is not int or not 0<=length<=16*1024*1024:
             raise ValueError("Invalid read range")
         with self.open_read(name) as stream:
             stream.seek(offset)
-            return stream.read(length)
+            data = stream.read(length)
+            if exact and len(data) != length:
+                raise ValueError("File range shorter than requested")
+            return data
 
     def put_json(self,name,value,*,max_bytes=1024*1024,overwrite=True,max_depth=64,max_nodes=None):
         """Write strict UTF-8 JSON atomically under the storage byte budget."""
