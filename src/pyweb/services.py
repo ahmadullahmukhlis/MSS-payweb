@@ -1218,6 +1218,25 @@ class Events:
             raise LookupError("No listeners registered")
         return [sync_call(fn, payload) for fn in listeners]
 
+    def dispatch_many_required(self, items):
+        """Dispatch a snapshot of a batch only if every event has listeners."""
+        from .orm_tools import sync_call
+        if not isinstance(items, (tuple, list)) or not 1 <= len(items) <= 100:
+            raise ValueError("Invalid event batch")
+        prepared = []
+        for pair in items:
+            if not isinstance(pair, (tuple, list)) or len(pair) != 2:
+                raise ValueError("Invalid event item")
+            event, payload = pair
+            if not isinstance(event, str) or not event.strip():
+                raise ValueError("Invalid event item")
+            listeners = self.listeners(event)
+            if not listeners:
+                raise LookupError("No listeners registered")
+            prepared.append((listeners, payload))
+        return tuple([sync_call(fn, payload) for fn in listeners]
+                     for listeners, payload in prepared)
+
     def listen_when(self, event, predicate, listener):
         from .orm_tools import sync_call
         if not self._valid_listener(predicate) or not self._valid_listener(listener):
