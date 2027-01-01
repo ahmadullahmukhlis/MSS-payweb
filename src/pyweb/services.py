@@ -1752,6 +1752,26 @@ class Scheduler:
             if job[1] is callback: job[2]=until; count+=1
         return count
 
+    def defer_many(self, entries):
+        """Apply a bounded batch of callback deadlines after full validation."""
+        if not isinstance(entries, (list, tuple)) or len(entries) > 100:
+            raise ValueError("Invalid schedule batch")
+        prepared = {}
+        for pair in entries:
+            if not isinstance(pair, (list, tuple)) or len(pair) != 2:
+                raise ValueError("Invalid schedule entry")
+            callback, until = pair
+            if not callable(callback) or not self._valid_clock(until) or id(callback) in prepared:
+                raise ValueError("Invalid schedule entry")
+            prepared[id(callback)] = (callback, until)
+        counts = {identity: 0 for identity in prepared}
+        for job in self.jobs:
+            identity = id(job[1])
+            if identity in prepared:
+                job[2] = prepared[identity][1]
+                counts[identity] += 1
+        return tuple(counts.values())
+
     def every_minutes(self, minutes, callback):
         if type(minutes) not in (int, float):
             raise ValueError("Invalid minutes")
