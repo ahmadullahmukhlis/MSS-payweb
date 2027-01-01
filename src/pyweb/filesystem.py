@@ -393,7 +393,9 @@ class Storage:
         total=0
         with self.open_read(name) as stream:
             while True:
-                line=stream.readline(max_line_bytes+1)
+                allowance=max_line_bytes
+                if max_file_bytes is not None:allowance=min(allowance,max_file_bytes-total)
+                line=stream.readline(allowance+1)
                 if not line: return
                 if len(line)>max_line_bytes: raise ValueError('Storage line exceeds budget')
                 total+=len(line)
